@@ -597,6 +597,8 @@ fn default_test_config() -> Config {
             context_keep_last_messages: 8,
             max_context_retries: 2,
             max_compactions_per_turn: 3,
+            max_retries: 2,
+            retry_backoff_ms: 500,
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
@@ -633,5 +635,6 @@ fn default_test_config() -> Config {
         },
         sandboxes: crate::config::SandboxesConfig::default(),
         reminders: crate::config::RemindersConfig::default(),
+        egress: crate::config::EgressConfig::default(),
     }
 }

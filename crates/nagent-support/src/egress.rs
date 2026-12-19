@@ -52,10 +52,11 @@
 //! the hostname allow-list overrides both.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
+use dashmap::DashMap;
 use futures_util::StreamExt;
 use ipnet::{Ipv4Net, Ipv6Net};
 
@@ -117,6 +118,14 @@ pub enum EgressError {
     #[error("transport error: {0}")]
     Transport(String),
 
+    /// The per-host circuit breaker is open: the host accumulated
+    /// [`CircuitBreaker`]'s consecutive-failure threshold within the
+    /// cooldown window, so the request was NOT sent. Retrying before
+    /// the cooldown elapses keeps failing with this error; after the
+    /// cooldown one probe request is allowed through (half-open).
+    #[error("circuit breaker open for host `{0}`")]
+    CircuitOpen(String),
+
     /// The URL parser rejected the input.
     #[error("url parse: {0}")]
     UrlParse(String),
@@ -127,6 +136,183 @@ impl EgressError {
     /// multi-megabyte error page would dwarf the actual status code
     /// in the log line and the LLM tool error.
     pub const UPSTREAM_BODY_CAP: usize = 2048;
+}
+
+/// Circuit-breaker state machine, one instance per host.
+///
+/// States: **closed** (normal traffic), **open** (the host failed
+/// [`CircuitBreaker::failure_threshold`] consecutive times — requests
+/// are rejected with [`EgressError::CircuitOpen`] until the cooldown
+/// elapses), **half-open** (the cooldown elapsed — the next request
+/// is a probe; success closes the circuit, failure re-opens it for
+/// another cooldown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BreakerPhase {
+    Closed = 0,
+    Open = 1,
+    HalfOpen = 2,
+}
+
+impl BreakerPhase {
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Open,
+            2 => Self::HalfOpen,
+            _ => Self::Closed,
+        }
+    }
+}
+
+/// Per-host breaker state.
+#[derive(Debug)]
+struct CircuitState {
+    phase: std::sync::atomic::AtomicU8,
+    consecutive_failures: std::sync::atomic::AtomicU64,
+    /// When the circuit tripped open. `None` while closed / half-open.
+    opened_at: Mutex<Option<Instant>>,
+}
+
+impl CircuitState {
+    fn new() -> Self {
+        Self {
+            phase: std::sync::atomic::AtomicU8::new(BreakerPhase::Closed as u8),
+            consecutive_failures: std::sync::atomic::AtomicU64::new(0),
+            opened_at: Mutex::new(None),
+        }
+    }
+}
+
+/// Per-host circuit breaker registry (AR1).
+///
+/// When an external service fails N times consecutively (transport
+/// error, DNS failure, or 5xx — a 4xx means the service answered and
+/// is therefore NOT a failure), requests to that host are rejected
+/// locally with [`EgressError::CircuitOpen`] until a cooldown elapses.
+/// After the cooldown the next request is allowed through as a probe;
+/// a success closes the circuit, a failure re-opens it.
+///
+/// Half-open admits every caller that arrives after the cooldown
+/// (a probe burst) rather than a single request — the extra probes
+/// are harmless (the host is either back or not) and keep the state
+/// machine lock-free on the hot path.
+#[derive(Debug, Default)]
+pub struct CircuitBreaker {
+    states: DashMap<String, CircuitState>,
+    failure_threshold: u64,
+    cooldown: Duration,
+}
+
+impl CircuitBreaker {
+    pub fn new(failure_threshold: u64, cooldown: Duration) -> Self {
+        Self {
+            states: DashMap::new(),
+            failure_threshold,
+            cooldown,
+        }
+    }
+
+    /// Check whether a request to `host` is allowed. Returns `false`
+    /// when the circuit is open and the cooldown has not elapsed.
+    /// Transitions open → half-open once the cooldown elapses.
+    pub fn allow_request(&self, host: &str) -> bool {
+        use std::sync::atomic::Ordering;
+        let entry = self
+            .states
+            .entry(host.to_string())
+            .or_insert_with(CircuitState::new);
+        let state = entry.value();
+        match BreakerPhase::from_u8(state.phase.load(Ordering::Relaxed)) {
+            BreakerPhase::Closed => true,
+            BreakerPhase::Open => {
+                // Open — check whether the cooldown has elapsed.
+                let cooldown_elapsed = {
+                    let opened = state.opened_at.lock().unwrap();
+                    opened
+                        .as_ref()
+                        .is_some_and(|t| t.elapsed() >= self.cooldown)
+                };
+                if cooldown_elapsed {
+                    // Transition to half-open: the next request
+                    // is a probe.
+                    state
+                        .phase
+                        .store(BreakerPhase::HalfOpen as u8, Ordering::Relaxed);
+                    return true;
+                }
+                false
+            }
+            // Half-open — admit the probe (and any burst behind it).
+            BreakerPhase::HalfOpen => true,
+        }
+    }
+
+    /// Record a successful request to `host`. Closes the circuit and
+    /// resets the failure counter. A no-op for hosts never seen.
+    pub fn record_success(&self, host: &str) {
+        use std::sync::atomic::Ordering;
+        if let Some(entry) = self.states.get(host) {
+            let state = entry.value();
+            state
+                .phase
+                .store(BreakerPhase::Closed as u8, Ordering::Relaxed);
+            state.consecutive_failures.store(0, Ordering::Relaxed);
+            *state.opened_at.lock().unwrap() = None;
+        }
+    }
+
+    /// Record a failed request to `host`. Opens the circuit once
+    /// `failure_threshold` consecutive failures accumulate; a failure
+    /// while half-open re-opens it for a fresh cooldown.
+    pub fn record_failure(&self, host: &str) {
+        use std::sync::atomic::Ordering;
+        let entry = self
+            .states
+            .entry(host.to_string())
+            .or_insert_with(CircuitState::new);
+        let state = entry.value();
+        let failures = state.consecutive_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        if failures >= self.failure_threshold {
+            state
+                .phase
+                .store(BreakerPhase::Open as u8, Ordering::Relaxed);
+            *state.opened_at.lock().unwrap() = Some(Instant::now());
+        }
+    }
+}
+
+/// The process-wide circuit breaker, installed once at boot from the
+/// `[egress]` config (AR1). Every [`EgressClient`] picks it up at
+/// construction; when nothing was installed the clients run without
+/// a breaker (the pre-AR1 behaviour, and what unit tests get).
+static SHARED_CIRCUIT_BREAKER: OnceLock<Arc<CircuitBreaker>> = OnceLock::new();
+
+/// Install the process-wide circuit breaker. Returns `false` when one
+/// is already installed (first install wins — a second boot path must
+/// not silently replace the registry every live client holds).
+pub fn install_shared_circuit_breaker(failure_threshold: u64, cooldown: Duration) -> bool {
+    SHARED_CIRCUIT_BREAKER
+        .set(Arc::new(CircuitBreaker::new(failure_threshold, cooldown)))
+        .is_ok()
+}
+
+/// The installed shared circuit breaker, if any.
+pub fn shared_circuit_breaker() -> Option<Arc<CircuitBreaker>> {
+    SHARED_CIRCUIT_BREAKER.get().cloned()
+}
+
+/// True when `err` represents the *service* failing (as opposed to
+/// the request being rejected before it left, or the service being
+/// reachable but answering 4xx). Only these outcomes trip the
+/// breaker: a 404 is not an outage.
+fn is_service_failure(err: &EgressError) -> bool {
+    match err {
+        EgressError::Upstream { status, .. } => *status >= 500,
+        EgressError::Transport(_) | EgressError::Dns(_) => true,
+        // Scheme / allowlist / parse errors never reach the breaker
+        // (validate runs first); `ResponseExceeded` means the service
+        // answered fine — the body was just too big for the caller.
+        _ => false,
+    }
 }
 
 /// Default-deny network policy for every agent that talks to the
@@ -201,6 +387,10 @@ impl EgressConfig {
 pub struct EgressClient {
     cfg: Arc<EgressConfig>,
     http: reqwest::Client,
+    /// AR1: per-host circuit breaker. `None` when no shared breaker
+    /// was installed at boot (or the client explicitly detached it —
+    /// see [`Self::with_circuit_breaker`]).
+    circuit_breaker: Option<Arc<CircuitBreaker>>,
 }
 
 impl std::fmt::Debug for EgressClient {
@@ -208,6 +398,7 @@ impl std::fmt::Debug for EgressClient {
         f.debug_struct("EgressClient")
             .field("cfg", &*self.cfg)
             .field("http", &"<reqwest::Client>")
+            .field("circuit_breaker", &self.circuit_breaker.is_some())
             .finish()
     }
 }
@@ -227,7 +418,11 @@ impl EgressClient {
             .user_agent(cfg.user_agent.clone())
             .build()
             .expect("reqwest client build");
-        Self { cfg, http }
+        Self {
+            cfg,
+            http,
+            circuit_breaker: shared_circuit_breaker(),
+        }
     }
 
     /// Build a client that shares an existing `reqwest::Client` pool.
@@ -254,7 +449,21 @@ impl EgressClient {
              Wikimedia) would answer 403"
         );
         let cfg = Arc::new(cfg.finalize());
-        Self { cfg, http }
+        Self {
+            cfg,
+            http,
+            circuit_breaker: shared_circuit_breaker(),
+        }
+    }
+
+    /// Attach (or, with `None`, detach) the circuit breaker this
+    /// client consults on [`Self::get`] / [`Self::get_stream`]. The
+    /// constructors pick up the process-wide breaker installed via
+    /// [`install_shared_circuit_breaker`]; this builder overrides
+    /// that for tests and for callers that own a dedicated breaker.
+    pub fn with_circuit_breaker(mut self, circuit_breaker: Option<Arc<CircuitBreaker>>) -> Self {
+        self.circuit_breaker = circuit_breaker;
+        self
     }
 
     /// Access the configuration (read-only). Agents that need the
@@ -341,6 +550,33 @@ impl EgressClient {
         })
     }
 
+    /// Run `fut` behind the circuit breaker: reject with
+    /// [`EgressError::CircuitOpen`] when `host`'s circuit is open,
+    /// otherwise await it and record the outcome. Service failures
+    /// (transport / DNS errors, 5xx) trip the breaker; anything else
+    /// — including 4xx and [`EgressError::ResponseExceeded`] — means
+    /// the host answered and counts as reachable.
+    async fn run_tracked<T, F>(&self, host: &str, fut: F) -> Result<T, EgressError>
+    where
+        F: std::future::Future<Output = Result<T, EgressError>>,
+    {
+        if let Some(cb) = &self.circuit_breaker
+            && !cb.allow_request(host)
+        {
+            return Err(EgressError::CircuitOpen(host.to_string()));
+        }
+        let result = fut.await;
+        if let Some(cb) = &self.circuit_breaker {
+            let failed = result.as_ref().err().is_some_and(is_service_failure);
+            if failed {
+                cb.record_failure(host);
+            } else {
+                cb.record_success(host);
+            }
+        }
+        result
+    }
+
     /// Hardened GET that returns the full response body as a
     /// `Bytes` buffer. Mirrors the legacy `web_fetch::fetch_once`
     /// shape but reuses [`Self::validate`] for the SSRF policy.
@@ -356,9 +592,16 @@ impl EgressClient {
             .max(1024);
         let ValidateOk {
             url: parsed,
-            host: _,
+            host,
             addresses: _,
         } = self.validate(url).await?;
+        self.run_tracked(&host, self.fetch_bytes(&parsed, budget))
+            .await
+    }
+
+    /// The request + body-read half of [`Self::get`], isolated so
+    /// [`Self::run_tracked`] can wrap it with the breaker accounting.
+    async fn fetch_bytes(&self, parsed: &url::Url, budget: usize) -> Result<Bytes, EgressError> {
         let resp = self
             .with_user_agent(self.http.get(parsed.as_str()))
             .send()
@@ -402,9 +645,22 @@ impl EgressClient {
             .max(1024);
         let ValidateOk {
             url: parsed,
-            host: _,
+            host,
             addresses: _,
         } = self.validate(url).await?;
+        self.run_tracked(&host, self.fetch_stream(&parsed, budget, timeout))
+            .await
+    }
+
+    /// The request + body-read half of [`Self::get_stream`], isolated
+    /// so [`Self::run_tracked`] can wrap it with the breaker
+    /// accounting.
+    async fn fetch_stream(
+        &self,
+        parsed: &url::Url,
+        budget: usize,
+        timeout: Option<Duration>,
+    ) -> Result<(u16, String, String, Bytes), EgressError> {
         let mut req = self.with_user_agent(self.http.get(parsed.as_str()));
         if let Some(t) = timeout {
             req = req.timeout(t);
@@ -846,5 +1102,170 @@ mod tests {
         // Both can hand out clients; the test only proves the
         // `Default` impl compiles and runs.
         let _ = (a.strict(), b.strict());
+    }
+
+    // ----------------------------------------------------------------
+    // AR1 — circuit breaker
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn circuit_breaker_opens_after_threshold() {
+        let cb = CircuitBreaker::new(3, Duration::from_secs(60));
+        assert!(cb.allow_request("example.com"));
+        cb.record_failure("example.com");
+        cb.record_failure("example.com");
+        assert!(cb.allow_request("example.com")); // still closed at 2
+        cb.record_failure("example.com");
+        assert!(!cb.allow_request("example.com")); // open at 3
+    }
+
+    #[test]
+    fn circuit_breaker_hosts_are_independent() {
+        let cb = CircuitBreaker::new(1, Duration::from_secs(60));
+        cb.record_failure("bad.example");
+        assert!(!cb.allow_request("bad.example"));
+        // A different host has its own circuit.
+        assert!(cb.allow_request("good.example"));
+    }
+
+    #[test]
+    fn circuit_breaker_half_open_after_cooldown() {
+        let cb = CircuitBreaker::new(1, Duration::from_millis(200));
+        cb.record_failure("example.com");
+        assert!(!cb.allow_request("example.com"));
+        std::thread::sleep(Duration::from_millis(260));
+        assert!(cb.allow_request("example.com")); // half-open probe
+    }
+
+    #[test]
+    fn circuit_breaker_closes_on_success() {
+        let cb = CircuitBreaker::new(2, Duration::from_secs(60));
+        cb.record_failure("example.com");
+        assert!(cb.allow_request("example.com")); // 1 < 2: still closed
+        cb.record_failure("example.com");
+        assert!(!cb.allow_request("example.com")); // open at 2
+        // Simulate half-open probe success.
+        cb.record_success("example.com");
+        assert!(cb.allow_request("example.com"));
+        // The failure counter reset: one new failure must not re-open
+        // a threshold-2 circuit.
+        cb.record_failure("example.com");
+        assert!(cb.allow_request("example.com"));
+    }
+
+    #[test]
+    fn circuit_breaker_failure_while_half_open_reopens() {
+        let cb = CircuitBreaker::new(1, Duration::from_millis(200));
+        cb.record_failure("example.com");
+        assert!(!cb.allow_request("example.com"));
+        std::thread::sleep(Duration::from_millis(260));
+        assert!(cb.allow_request("example.com")); // half-open
+        // The probe failed: the circuit re-opens for a fresh cooldown.
+        cb.record_failure("example.com");
+        assert!(!cb.allow_request("example.com"));
+    }
+
+    #[test]
+    fn shared_circuit_breaker_install_is_once() {
+        // First install wins; a second install must never replace the
+        // registry every live `EgressClient` holds. The assertion
+        // holds regardless of whether another test installed first.
+        let _first = install_shared_circuit_breaker(3, Duration::from_secs(60));
+        let second = install_shared_circuit_breaker(9, Duration::from_secs(9));
+        assert!(!second, "the second install must be rejected");
+        assert!(shared_circuit_breaker().is_some());
+    }
+
+    #[test]
+    fn service_failure_classification() {
+        assert!(is_service_failure(&EgressError::Transport("boom".into())));
+        assert!(is_service_failure(&EgressError::Dns("nx".into())));
+        assert!(is_service_failure(&EgressError::Upstream {
+            status: 503,
+            body: String::new(),
+        }));
+        // 4xx = the service answered: reachable, not an outage.
+        assert!(!is_service_failure(&EgressError::Upstream {
+            status: 404,
+            body: String::new(),
+        }));
+        assert!(!is_service_failure(&EgressError::ResponseExceeded {
+            budget: 1
+        }));
+    }
+
+    fn breaker_test_client(cb: Arc<CircuitBreaker>) -> EgressClient {
+        let cfg = EgressConfig::new(5_000, true, vec!["*".into()], 4096, "ua".to_string());
+        EgressClient::from_shared_client(reqwest::Client::new(), cfg).with_circuit_breaker(Some(cb))
+    }
+
+    #[tokio::test]
+    async fn run_tracked_blocks_when_breaker_open() {
+        let cb = Arc::new(CircuitBreaker::new(1, Duration::from_secs(60)));
+        let client = breaker_test_client(cb.clone());
+        cb.record_failure("example.com");
+        let err = client
+            .run_tracked("example.com", async { Ok::<(), EgressError>(()) })
+            .await
+            .unwrap_err();
+        match err {
+            EgressError::CircuitOpen(host) => assert_eq!(host, "example.com"),
+            other => panic!("expected CircuitOpen, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_tracked_records_5xx_as_failure_and_4xx_as_success() {
+        let cb = Arc::new(CircuitBreaker::new(2, Duration::from_secs(60)));
+        let client = breaker_test_client(cb.clone());
+        // Two 5xx outcomes trip the breaker.
+        let _ = client
+            .run_tracked("h.example", async {
+                Err::<(), EgressError>(EgressError::Upstream {
+                    status: 500,
+                    body: String::new(),
+                })
+            })
+            .await;
+        let _ = client
+            .run_tracked("h.example", async {
+                Err::<(), EgressError>(EgressError::Upstream {
+                    status: 502,
+                    body: String::new(),
+                })
+            })
+            .await;
+        assert!(!cb.allow_request("h.example"), "5xx must trip the breaker");
+        // A 4xx on a healthy host keeps it closed.
+        let _ = client
+            .run_tracked("ok.example", async {
+                Err::<(), EgressError>(EgressError::Upstream {
+                    status: 404,
+                    body: String::new(),
+                })
+            })
+            .await;
+        assert!(cb.allow_request("ok.example"));
+    }
+
+    #[tokio::test]
+    async fn run_tracked_passes_through_without_breaker() {
+        // A client with the breaker detached behaves exactly like the
+        // pre-AR1 client: the future's outcome is returned verbatim.
+        let cfg = EgressConfig::new(5_000, true, vec!["*".into()], 4096, "ua".to_string());
+        let client = EgressClient::from_shared_client(reqwest::Client::new(), cfg)
+            .with_circuit_breaker(None);
+        let ok = client
+            .run_tracked("example.com", async { Ok::<u8, EgressError>(7) })
+            .await
+            .unwrap();
+        assert_eq!(ok, 7);
+        let err = client
+            .run_tracked("example.com", async {
+                Err::<(), EgressError>(EgressError::Transport("boom".into()))
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, EgressError::Transport(_)));
     }
 }

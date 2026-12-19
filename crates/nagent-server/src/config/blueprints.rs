@@ -53,6 +53,14 @@ pub struct BlueprintsConfig {
     /// `local_exec`) and MCP tools stay operator opt-in. An entry
     /// that matches no registered agent is simply ignored.
     pub tool_agents: Vec<String>,
+    /// Enable the automatic self-review pass after a successful run
+    /// (HL7). When `true` and the run executed in a per-run worktree,
+    /// a review pass (doc-sync check + the sandbox's `verify_command`)
+    /// runs before the run row is finalized; findings are appended to
+    /// the run result under `self_review`. The run itself is never
+    /// blocked or failed by the review — it stays human-approved.
+    /// Default: `false` (opt-in).
+    pub self_review_enabled: bool,
 }
 
 impl Default for BlueprintsConfig {
@@ -79,6 +87,7 @@ impl Default for BlueprintsConfig {
                 "caldav_*".to_string(),
                 "shortcut_*".to_string(),
             ],
+            self_review_enabled: false,
         }
     }
 }
@@ -175,6 +184,12 @@ impl BlueprintsConfig {
                     .collect(),
                 None => toml.tool_agents.unwrap_or(defaults.tool_agents),
             },
+            self_review_enabled: resolve_primitive(
+                env_opt("BLUEPRINTS_SELF_REVIEW_ENABLED").as_deref(),
+                toml.self_review_enabled,
+                defaults.self_review_enabled,
+                "BLUEPRINTS_SELF_REVIEW_ENABLED",
+            )?,
         })
     }
 }

@@ -544,6 +544,17 @@ pub struct LlmConfig {
     /// `[llm].max_compactions_per_turn`. Defaults to `3`, clamped to
     /// `1..=10`.
     pub max_compactions_per_turn: u32,
+    /// Maximum retry attempts at round open on retryable upstream
+    /// errors (5xx, 429, connection-level failures) before any token
+    /// is streamed. Mid-stream failures still fail the round. Env var
+    /// `LLM_MAX_RETRIES`, TOML key `[llm].max_retries`. Defaults to
+    /// `2`, clamped to `0..=5`.
+    pub max_retries: u32,
+    /// Base backoff between round-open retries in milliseconds;
+    /// doubles each attempt (exponential backoff). Env var
+    /// `LLM_RETRY_BACKOFF_MS`, TOML key `[llm].retry_backoff_ms`.
+    /// Defaults to `500`, clamped to `100..=10000`.
+    pub retry_backoff_ms: u64,
     /// Whether a tool result larger than `tool_prompt_max_chars` is
     /// replaced, in the messages sent to the model, by a short summary
     /// (tool name, size, error lines / tail) while the full payload
@@ -626,6 +637,8 @@ impl Default for LlmConfig {
             context_keep_last_messages: 8,
             max_context_retries: 2,
             max_compactions_per_turn: 3,
+            max_retries: 2,
+            retry_backoff_ms: 500,
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,

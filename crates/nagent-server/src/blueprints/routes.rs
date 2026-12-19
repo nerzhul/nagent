@@ -835,7 +835,7 @@ pub(crate) async fn execute_run(
             engine.run(&graph, &inputs, &ctx, &*runtime, &mut |e| emit(e)),
         )
         .await;
-        let (status, result_json, error) = match outcome {
+        let (status, mut result_json, error) = match outcome {
             Ok(Ok(result)) => {
                 let outputs: serde_json::Map<String, Value> = result
                     .outputs
@@ -856,6 +856,44 @@ pub(crate) async fn execute_run(
             Ok(Err(e)) => ("failed", None, Some(e.to_string())),
             Err(_) => ("failed", None, Some("run deadline exceeded".to_string())),
         };
+        // HL7: automatic self-review before the run row is finalized.
+        // Only runs when enabled AND the run executed in a per-run
+        // worktree (the diff lives there). Findings are appended to
+        // the result JSON so they persist with the run and reach the
+        // chat report; the review never blocks or fails the run —
+        // the run stays human-approved either way.
+        if status == "ok"
+            && cfg.self_review_enabled
+            && let Some(wt) = run_worktree.as_ref()
+        {
+            let verify_command = sandboxes_state
+                .as_ref()
+                .and_then(|s| s.cfg.verify_command.clone());
+            let review = super::self_review::run_self_review(wt, verify_command.as_deref()).await;
+            if review.passed {
+                tracing::info!(run_id = %run_id, "blueprint self-review passed");
+            } else {
+                tracing::warn!(
+                    run_id = %run_id,
+                    "blueprint self-review completed with findings"
+                );
+                if let Some(result) = result_json.as_mut()
+                    && let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(result)
+                {
+                    parsed["self_review"] = json!({
+                        "passed": review.passed,
+                        "findings": review.findings,
+                    });
+                    let raw = parsed.to_string();
+                    *result = if raw.len() > cfg.max_run_result_bytes {
+                        parsed["truncated"] = json!(true);
+                        parsed.to_string()
+                    } else {
+                        raw
+                    };
+                }
+            }
+        }
         let _ = store2
             .for_user(user_id)
             .blueprints()

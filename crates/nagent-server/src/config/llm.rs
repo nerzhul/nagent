@@ -259,6 +259,20 @@ pub fn llm_config_from_env_with_toml(
         "LLM_MAX_COMPACTIONS_PER_TURN",
     )?
     .clamp(1, 10);
+    let max_retries = resolve_primitive(
+        env_opt("LLM_MAX_RETRIES").as_deref(),
+        toml.max_retries,
+        defaults.max_retries,
+        "LLM_MAX_RETRIES",
+    )?
+    .clamp(0, 5);
+    let retry_backoff_ms = resolve_primitive(
+        env_opt("LLM_RETRY_BACKOFF_MS").as_deref(),
+        toml.retry_backoff_ms,
+        defaults.retry_backoff_ms,
+        "LLM_RETRY_BACKOFF_MS",
+    )?
+    .clamp(100, 10_000);
     let tool_prompt_summarize = resolve_primitive(
         env_opt("LLM_TOOL_PROMPT_SUMMARIZE").as_deref(),
         toml.tool_prompt_summarize,
@@ -373,6 +387,8 @@ pub fn llm_config_from_env_with_toml(
         context_keep_last_messages,
         max_context_retries,
         max_compactions_per_turn,
+        max_retries,
+        retry_backoff_ms,
         tool_prompt_summarize,
         tool_prompt_max_chars,
         context_warn_pct,

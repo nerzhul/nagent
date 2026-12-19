@@ -48,6 +48,26 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // chat round. Skipped when `llm.enabled = false`.
     validate_llm_config(&cfg.llm).map_err(|e| anyhow::anyhow!("{e}"))?;
 
+    // AR1: install the process-wide egress circuit breaker BEFORE any
+    // `EgressClient` is built — the agent registry below and the
+    // credential probes pick it up at construction. First install
+    // wins (a second `build_app` in the same process keeps the first
+    // registry); when disabled, no breaker is installed and every
+    // client runs breaker-free.
+    if cfg.egress.circuit_breaker_enabled {
+        let installed = nagent_support::egress::install_shared_circuit_breaker(
+            cfg.egress.circuit_breaker_failure_threshold,
+            std::time::Duration::from_secs(cfg.egress.circuit_breaker_cooldown_secs),
+        );
+        if installed {
+            info!(
+                threshold = cfg.egress.circuit_breaker_failure_threshold,
+                cooldown_secs = cfg.egress.circuit_breaker_cooldown_secs,
+                "egress circuit breaker installed"
+            );
+        }
+    }
+
     // `auto_bootstrap` runs the migrations and (when the auth
     // backend is sqlite) creates the first admin. Errors here are
     // fatal — a half-broken auth DB on a server that expects it

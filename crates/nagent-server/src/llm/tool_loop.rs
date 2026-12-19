@@ -588,6 +588,83 @@ pub(crate) struct ToolLoopCtx {
     pub compact_requests: crate::state::CompactRequests,
 }
 
+/// Exponential backoff for the round-open retry loop (AR2): retry
+/// `attempt` (1-based) waits `base_ms * 2^(attempt-1)` — 500, 1000,
+/// 2000, … for the default base. Saturating so a misconfigured base
+/// can never overflow.
+fn retry_backoff_for(base_ms: u64, attempt: u32) -> u64 {
+    base_ms.saturating_mul(2u64.saturating_pow(attempt.saturating_sub(1)))
+}
+
+/// POST the round body to the upstream `/v1/chat/completions`,
+/// retrying retryable round-open failures with exponential backoff
+/// (AR2 graceful degradation).
+///
+/// A failure is retryable when the round never produced a token:
+/// connection-level errors (refused / timeout / DNS) and 5xx / 429
+/// responses. 4xx responses (except 429) are the upstream rejecting
+/// the request itself — retrying would just burn the quota — and
+/// mid-stream failures are handled by the round's stream drain, not
+/// here. When the attempts run out the last outcome is returned
+/// verbatim so the existing error paths (debug event + SSE error
+/// frame) stay in charge.
+async fn post_round_with_retry(
+    http: &reqwest::Client,
+    url: &str,
+    headers: &reqwest::header::HeaderMap,
+    body: &str,
+    max_retries: u32,
+    retry_backoff_ms: u64,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut attempt: u32 = 0;
+    loop {
+        let result = http
+            .post(url)
+            .headers(headers.clone())
+            .body(body.to_string())
+            .send()
+            .await;
+        match result {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                // Retryable: 5xx, 429. Not retryable: 4xx (except 429).
+                let retryable = status >= 500 || status == 429;
+                if retryable && attempt < max_retries {
+                    attempt += 1;
+                    let backoff = retry_backoff_for(retry_backoff_ms, attempt);
+                    warn!(
+                        status,
+                        attempt,
+                        max_retries,
+                        backoff_ms = backoff,
+                        "upstream retryable error, backing off before retry"
+                    );
+                    tokio::time::sleep(Duration::from_millis(backoff)).await;
+                    continue;
+                }
+                return Ok(resp);
+            }
+            Err(e) => {
+                // Connection-level errors are retryable.
+                if attempt < max_retries {
+                    attempt += 1;
+                    let backoff = retry_backoff_for(retry_backoff_ms, attempt);
+                    warn!(
+                        error = %e,
+                        attempt,
+                        max_retries,
+                        backoff_ms = backoff,
+                        "upstream connect error, backing off before retry"
+                    );
+                    tokio::time::sleep(Duration::from_millis(backoff)).await;
+                    continue;
+                }
+                return Err(e);
+            }
+        }
+    }
+}
+
 pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     let ToolLoopCtx {
         http,
@@ -754,12 +831,15 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 // request-scoped url/headers; only the translation is
                 // shared.
                 let wire_body = crate::llm::send::translate(&llm_cfg, &body);
-                let upstream = match http
-                    .post(&url)
-                    .headers(headers.clone())
-                    .body(wire_body.to_string())
-                    .send()
-                    .await
+                let upstream = match post_round_with_retry(
+                    &http,
+                    &url,
+                    &headers,
+                    &wire_body.to_string(),
+                    llm_cfg.max_retries,
+                    llm_cfg.retry_backoff_ms,
+                )
+                .await
                 {
                     Ok(r) => r,
                     Err(e) => {
@@ -1866,6 +1946,14 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         // calls do not pollute the history (plan
                         // 1791834996882).
                         ctx.record_invocation(&task_name);
+                        // AR3: per-agent Prometheus counter — the
+                        // dispatch latency lands in the same bucket
+                        // as the outcome.
+                        crate::observability::AGENT_METRICS.note_invocation(
+                            &task_name,
+                            if result.is_ok() { "ok" } else { "error" },
+                            dispatch_ms,
+                        );
                         match result {
                             Ok(payload) => DispatchOutcome {
                                 ok: true,
@@ -3278,5 +3366,162 @@ mod tests {
         assert!(s.len() <= 3);
         assert!(suggest_similar_tool_names(&reg, "zzzz").is_empty());
         assert!(suggest_similar_tool_names(&reg, "").is_empty());
+    }
+
+    // ----------------------------------------------------------------
+    // AR2 — round-open retry with exponential backoff
+    // ----------------------------------------------------------------
+
+    #[test]
+    fn retry_backoff_doubles_per_attempt() {
+        assert_eq!(retry_backoff_for(500, 1), 500);
+        assert_eq!(retry_backoff_for(500, 2), 1_000);
+        assert_eq!(retry_backoff_for(500, 3), 2_000);
+        assert_eq!(retry_backoff_for(500, 4), 4_000);
+        // Saturating: an oversized base cannot overflow the schedule.
+        assert_eq!(retry_backoff_for(u64::MAX, 2), u64::MAX);
+    }
+
+    #[tokio::test]
+    async fn post_round_with_retry_retries_5xx_then_succeeds() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move || {
+                let counter = counter.clone();
+                async move {
+                    let n = counter.fetch_add(1, Ordering::Relaxed);
+                    if n < 2 {
+                        (StatusCode::SERVICE_UNAVAILABLE, "upstream busy")
+                    } else {
+                        (StatusCode::OK, "data: [DONE]\n\n")
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://{addr}/v1/chat/completions");
+        let http = reqwest::Client::new();
+        // The config floor keeps the backoff (100 ms base) cheap; the
+        // two failed attempts add ~300 ms to the test.
+        let resp = post_round_with_retry(
+            &http,
+            &url,
+            &reqwest::header::HeaderMap::new(),
+            "{}",
+            2,
+            100,
+        )
+        .await
+        .expect("the third attempt must succeed");
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    }
+
+    #[tokio::test]
+    async fn post_round_with_retry_gives_up_after_max_retries() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move || {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    (StatusCode::SERVICE_UNAVAILABLE, "always busy")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://{addr}/v1/chat/completions");
+        let http = reqwest::Client::new();
+        // max_retries = 1 → one initial attempt + one retry = 2 total;
+        // the last 503 response surfaces to the existing error path.
+        let resp = post_round_with_retry(
+            &http,
+            &url,
+            &reqwest::header::HeaderMap::new(),
+            "{}",
+            1,
+            100,
+        )
+        .await
+        .expect("the response itself is not an error");
+        assert_eq!(resp.status().as_u16(), 503);
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn post_round_with_retry_does_not_retry_4xx() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move || {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    (StatusCode::BAD_REQUEST, "bad model")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://{addr}/v1/chat/completions");
+        let http = reqwest::Client::new();
+        // 400 is the upstream rejecting the request — retrying would
+        // just burn quota, so exactly one attempt is made.
+        let resp = post_round_with_retry(
+            &http,
+            &url,
+            &reqwest::header::HeaderMap::new(),
+            "{}",
+            3,
+            100,
+        )
+        .await
+        .expect("the response itself is not an error");
+        assert_eq!(resp.status().as_u16(), 400);
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn post_round_with_retry_retries_connection_errors() {
+        // Nothing listens on port 1 — every attempt fails at the
+        // connect level. max_retries = 1 → 2 attempts, then the error
+        // surfaces.
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let err = post_round_with_retry(
+            &http,
+            "http://127.0.0.1:1/v1/chat/completions",
+            &reqwest::header::HeaderMap::new(),
+            "{}",
+            1,
+            100,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.is_connect(),
+            "expected a connect-level error, got {err:?}"
+        );
     }
 }

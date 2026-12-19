@@ -198,6 +198,8 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             context_keep_last_messages: 8,
             max_context_retries: 2,
             max_compactions_per_turn: 3,
+            max_retries: 2,
+            retry_backoff_ms: 500,
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
@@ -222,6 +224,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         voice: nagent_server::config::VoiceConfig::default(),
         sandboxes: nagent_server::config::SandboxesConfig::default(),
         reminders: nagent_server::config::RemindersConfig::default(),
+        egress: nagent_server::config::EgressConfig::default(),
     }
 }
 

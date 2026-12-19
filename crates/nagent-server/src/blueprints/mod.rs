@@ -3,6 +3,9 @@
 //! - [`routes`]: `/api/blueprints*` (CRUD + node-type meta + run SSE + run history) and `/api/tasks*`, mounted on the auth-protected subtree where `/api/prompts` used to live.
 //! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints), the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]) and the v2 `tool.<agent>` nodes (agent registry + confirmation ladder).
 //! - [`approvals`]: the in-memory resolve channel for parked `tool.*` approvals.
+//! - [`self_review`]: the HL7 automatic review pass over a run's
+//!   worktree diff (doc-sync + sandbox verify command), appended to
+//!   the run result before the run row is finalized.
 //!
 //! The engine itself lives in the pure `nagent-blueprints` crate.
 
@@ -10,6 +13,7 @@ pub mod approvals;
 pub mod inputs;
 pub mod routes;
 pub mod runtime;
+pub mod self_review;
 pub mod templates;
 
 use std::sync::Arc;

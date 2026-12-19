@@ -654,6 +654,19 @@ error (`event: error`, `type: context_length_exceeded`, `hints`). The
 raw upstream body is never forwarded — only the extracted message,
 truncated to 300 characters.
 
+### Recovering from a retryable round-open failure
+
+When the upstream refuses the round before any token is streamed —
+connection-level failure (refused / timeout / DNS) or a 5xx / 429
+response — the tool loop retries with exponential backoff instead of
+failing the turn: attempt *n* waits `retry_backoff_ms * 2^(n-1)`
+milliseconds (500, 1000, 2000, … with the defaults), up to
+`max_retries` attempts. A 4xx (except 429) is the upstream rejecting
+the request itself, so it is never retried; mid-stream failures are
+handled by the round's stream drain, not here. When the attempts run
+out, the last outcome surfaces through the existing error path (the
+SSE `error` event with the upstream's status and body).
+
 ### Knobs
 
 | TOML key | Env var | Default | Range |
@@ -665,6 +678,8 @@ truncated to 300 characters.
 | `[llm].context_keep_last_messages` | `LLM_CONTEXT_KEEP_LAST_MESSAGES` | `8` | 2–64 |
 | `[llm].max_context_retries` | `LLM_MAX_CONTEXT_RETRIES` | `2` | 0–5 |
 | `[llm].max_compactions_per_turn` | `LLM_MAX_COMPACTIONS_PER_TURN` | `3` | 1–10 |
+| `[llm].max_retries` | `LLM_MAX_RETRIES` | `2` | 0–5 |
+| `[llm].retry_backoff_ms` | `LLM_RETRY_BACKOFF_MS` | `500` | 100–10000 |
 | `[llm].tool_prompt_summarize` | `LLM_TOOL_PROMPT_SUMMARIZE` | `true` | bool |
 | `[llm].tool_prompt_max_chars` | `LLM_TOOL_PROMPT_MAX_CHARS` | `8000` | 256–1048576 |
 | `[llm].context_warn_pct` | `LLM_CONTEXT_WARN_PCT` | `80` | 1–100 |

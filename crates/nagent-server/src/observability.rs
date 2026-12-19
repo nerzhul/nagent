@@ -9,6 +9,103 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use dashmap::DashMap;
+
+/// Per-agent invocation counters, keyed by agent name.
+///
+/// The status labels are `ok` / `error` / `denied`. Duration
+/// accumulates only for dispatched calls (`ok` / `error`) — a denied
+/// call never reached the agent, so folding a zero into the duration
+/// sum would skew the per-agent latency average.
+#[derive(Debug, Default)]
+pub struct AgentMetrics {
+    invocations: DashMap<String, AgentCounter>,
+}
+
+#[derive(Debug, Default)]
+struct AgentCounter {
+    ok: AtomicU64,
+    error: AtomicU64,
+    denied: AtomicU64,
+    duration_ms_total: AtomicU64,
+    duration_count: AtomicU64,
+}
+
+impl AgentMetrics {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one invocation of `agent` with the given outcome
+    /// (`ok` / `error` / `denied`) and wall-clock duration in
+    /// milliseconds. Unknown outcomes are ignored.
+    pub fn note_invocation(&self, agent: &str, outcome: &str, duration_ms: u64) {
+        let entry = self.invocations.entry(agent.to_string()).or_default();
+        match outcome {
+            "ok" => {
+                entry.ok.fetch_add(1, Ordering::Relaxed);
+            }
+            "error" => {
+                entry.error.fetch_add(1, Ordering::Relaxed);
+            }
+            "denied" => {
+                entry.denied.fetch_add(1, Ordering::Relaxed);
+                // Denied calls never dispatched: skip the duration
+                // accumulation so the latency average stays honest.
+                return;
+            }
+            _ => return,
+        }
+        entry
+            .duration_ms_total
+            .fetch_add(duration_ms, Ordering::Relaxed);
+        entry.duration_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Render the per-agent lines in Prometheus text exposition
+    /// format. Zero-valued counters are omitted so an agent that
+    /// only ever succeeded does not emit `status="error" 0` rows.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str("# TYPE nagent_agent_invocations_total counter\n");
+        for entry in self.invocations.iter() {
+            let agent = entry.key();
+            let counter = entry.value();
+            for (status, value) in [
+                ("ok", counter.ok.load(Ordering::Relaxed)),
+                ("error", counter.error.load(Ordering::Relaxed)),
+                ("denied", counter.denied.load(Ordering::Relaxed)),
+            ] {
+                if value > 0 {
+                    out.push_str(&format!(
+                        "nagent_agent_invocations_total{{agent=\"{agent}\",status=\"{status}\"}} {value}\n"
+                    ));
+                }
+            }
+            let count = counter.duration_count.load(Ordering::Relaxed);
+            if count > 0 {
+                let total = counter.duration_ms_total.load(Ordering::Relaxed);
+                out.push_str(&format!(
+                    "nagent_agent_duration_ms_total{{agent=\"{agent}\"}} {total}\n"
+                ));
+                out.push_str(&format!(
+                    "nagent_agent_duration_count{{agent=\"{agent}\"}} {count}\n"
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// The process-wide per-agent counter set. Same rationale as
+/// [`METRICS`]: bumped from places without the state handle (the
+/// tool loop's dispatch tasks, the blueprint run executor).
+///
+/// `LazyLock` because `DashMap::new` is not a `const fn` in
+/// dashmap 6 — a plain `static` initializer would not compile.
+pub static AGENT_METRICS: std::sync::LazyLock<AgentMetrics> =
+    std::sync::LazyLock::new(AgentMetrics::default);
+
 /// The process-wide counter set. Every counter is a monotonic `u64`;
 /// names follow the Prometheus `_total` convention.
 #[derive(Debug, Default)]
@@ -92,6 +189,8 @@ impl Metrics {
             out.push_str(&value.to_string());
             out.push('\n');
         }
+        // Per-agent counters (AR3) ride the same `/metrics` payload.
+        out.push_str(&AGENT_METRICS.render());
         out
     }
 }
@@ -129,5 +228,64 @@ mod tests {
             m.note_run_failed();
         }
         assert_eq!(m.runs_failed.load(Ordering::Relaxed), 10);
+    }
+
+    #[test]
+    fn agent_metrics_render_per_agent_lines() {
+        let m = AgentMetrics::new();
+        m.note_invocation("github_list_prs", "ok", 150);
+        m.note_invocation("github_list_prs", "ok", 200);
+        m.note_invocation("web_fetch", "error", 5000);
+        let text = m.render();
+        assert!(
+            text.contains(
+                "nagent_agent_invocations_total{agent=\"github_list_prs\",status=\"ok\"} 2"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("nagent_agent_invocations_total{agent=\"web_fetch\",status=\"error\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("nagent_agent_duration_ms_total{agent=\"github_list_prs\"} 350"),
+            "{text}"
+        );
+        // Zero-valued statuses are omitted.
+        assert!(!text.contains("status=\"denied\""), "{text}");
+    }
+
+    #[test]
+    fn agent_metrics_denied_counts_without_duration() {
+        let m = AgentMetrics::new();
+        m.note_invocation("email_send", "denied", 0);
+        m.note_invocation("email_send", "ok", 100);
+        let text = m.render();
+        assert!(
+            text.contains(
+                "nagent_agent_invocations_total{agent=\"email_send\",status=\"denied\"} 1"
+            ),
+            "{text}"
+        );
+        // The denied call must not pollute the duration aggregate.
+        assert!(
+            text.contains("nagent_agent_duration_ms_total{agent=\"email_send\"} 100"),
+            "{text}"
+        );
+        assert!(
+            text.contains("nagent_agent_duration_count{agent=\"email_send\"} 1"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn metrics_render_includes_agent_metrics() {
+        let m = Metrics::new();
+        m.note_run_started();
+        let text = m.render();
+        assert!(text.contains("# TYPE nagent_runs_started_total counter"));
+        // The global registry is empty in a fresh process, so the
+        // agent section contributes only its TYPE header line.
+        assert!(text.contains("# TYPE nagent_agent_invocations_total counter"));
     }
 }

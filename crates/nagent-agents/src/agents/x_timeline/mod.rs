@@ -659,6 +659,10 @@ fn map_egress_error(e: crate::egress::EgressError) -> AgentError {
         Upstream { status, body } => AgentError::Upstream { status, body },
         ResponseExceeded { budget } => AgentError::ResponseExceeded { budget },
         Transport(msg) => AgentError::AgentFailed(format!("transport: {msg}")),
+        CircuitOpen(host) => AgentError::AgentFailed(format!(
+            "circuit breaker open for `{host}` — the host failed repeatedly and is \
+             cooling down; retry shortly"
+        )),
         UrlParse(msg) => AgentError::InvalidArguments(format!("url parse: {msg}")),
     }
 }

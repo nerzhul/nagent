@@ -200,6 +200,10 @@ pub struct TomlConfig {
     /// reachable.
     #[serde(default)]
     pub reminders: Option<TomlRemindersConfig>,
+    /// `[egress]` — outbound circuit-breaker knobs (AR1). Always
+    /// parsed so a TOML typo surfaces at boot.
+    #[serde(default)]
+    pub egress: Option<TomlEgressConfig>,
 }
 
 /// `[voice]` section. Mirrors [`crate::config::VoiceConfig`].
@@ -453,6 +457,15 @@ pub struct TomlLlmConfig {
     /// reactive). Mirrors `LLM_MAX_COMPACTIONS_PER_TURN`. Defaults
     /// to `3`.
     pub max_compactions_per_turn: Option<u32>,
+    /// Maximum retry attempts at round open on retryable upstream
+    /// errors (5xx, 429, connection-level failures) before any token
+    /// is streamed. Mirrors `LLM_MAX_RETRIES`. Defaults to `2`,
+    /// clamped to `0..=5`. Mid-stream failures still fail the round.
+    pub max_retries: Option<u32>,
+    /// Base backoff between round-open retries in milliseconds;
+    /// doubles each attempt. Mirrors `LLM_RETRY_BACKOFF_MS`. Defaults
+    /// to `500`, clamped to `100..=10000`.
+    pub retry_backoff_ms: Option<u64>,
     /// Whether oversized tool results are summarized for the model
     /// (full payload still streams to the UI). Mirrors
     /// `LLM_TOOL_PROMPT_SUMMARIZE`. Defaults to `true`.
@@ -1027,6 +1040,46 @@ pub struct TomlRateLimitConfig {
     pub webhooks_per_min: Option<u32>,
 }
 
+/// `[egress]` — outbound circuit-breaker knobs (AR1). Mirrors
+/// [`crate::config::EgressConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlEgressConfig {
+    /// Master switch for the per-host circuit breaker. Mirrors
+    /// `EGRESS_CIRCUIT_BREAKER_ENABLED`; env wins when both are set.
+    /// Defaults to `true`.
+    pub circuit_breaker_enabled: Option<bool>,
+    /// Consecutive service failures (transport / DNS / 5xx) that trip
+    /// the breaker open for one host. Mirrors
+    /// `EGRESS_CIRCUIT_BREAKER_FAILURE_THRESHOLD`; env wins when both
+    /// are set. Defaults to `5`, floored at `1`.
+    pub circuit_breaker_failure_threshold: Option<u64>,
+    /// Cooldown before an open circuit admits a half-open probe, in
+    /// seconds. Mirrors `EGRESS_CIRCUIT_BREAKER_COOLDOWN_SECS`; env
+    /// wins when both are set. Defaults to `30`.
+    pub circuit_breaker_cooldown_secs: Option<u64>,
+}
+
+fn merge_toml_egress(
+    earlier: Option<&TomlEgressConfig>,
+    later: Option<&TomlEgressConfig>,
+) -> Option<TomlEgressConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlEgressConfig {
+            circuit_breaker_enabled: l.circuit_breaker_enabled.or(e.circuit_breaker_enabled),
+            circuit_breaker_failure_threshold: l
+                .circuit_breaker_failure_threshold
+                .or(e.circuit_breaker_failure_threshold),
+            circuit_breaker_cooldown_secs: l
+                .circuit_breaker_cooldown_secs
+                .or(e.circuit_breaker_cooldown_secs),
+        }),
+    }
+}
+
 /// `Origin` / `Host` allow-list (plan S-2). Mirrors
 /// [`crate::config::AllowedOriginsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1271,6 +1324,10 @@ pub struct TomlBlueprintsConfig {
     /// v2 allowlist of agents callable as `tool.<agent>` nodes
     /// ; `BLUEPRINTS_TOOL_AGENTS` env wins.
     pub tool_agents: Option<Vec<String>>,
+    /// Automatic self-review pass after a successful run (HL7);
+    /// `BLUEPRINTS_SELF_REVIEW_ENABLED` env wins. Defaults to `false`
+    /// (opt-in).
+    pub self_review_enabled: Option<bool>,
 }
 
 /// `[scheduler]` TOML section. See
@@ -1459,6 +1516,7 @@ fn merge_toml_blueprints(
             max_events_per_run: l.max_events_per_run.or(e.max_events_per_run),
             max_artifact_bytes: l.max_artifact_bytes.or(e.max_artifact_bytes),
             tool_agents: l.tool_agents.clone().or(e.tool_agents.clone()),
+            self_review_enabled: l.self_review_enabled.or(e.self_review_enabled),
         }),
     }
 }
@@ -1513,6 +1571,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         sandboxes: merge_toml_sandboxes(earlier.sandboxes.as_ref(), later.sandboxes.as_ref()),
         skills: merge_toml_skills(earlier.skills.as_ref(), later.skills.as_ref()),
         reminders: merge_toml_reminders(earlier.reminders.as_ref(), later.reminders.as_ref()),
+        egress: merge_toml_egress(earlier.egress.as_ref(), later.egress.as_ref()),
     }
 }
 
@@ -1831,6 +1890,8 @@ fn merge_toml_llm(
                 .or(e.context_keep_last_messages),
             max_context_retries: l.max_context_retries.or(e.max_context_retries),
             max_compactions_per_turn: l.max_compactions_per_turn.or(e.max_compactions_per_turn),
+            max_retries: l.max_retries.or(e.max_retries),
+            retry_backoff_ms: l.retry_backoff_ms.or(e.retry_backoff_ms),
             tool_prompt_summarize: l.tool_prompt_summarize.or(e.tool_prompt_summarize),
             tool_prompt_max_chars: l.tool_prompt_max_chars.or(e.tool_prompt_max_chars),
             context_warn_pct: l.context_warn_pct.or(e.context_warn_pct),

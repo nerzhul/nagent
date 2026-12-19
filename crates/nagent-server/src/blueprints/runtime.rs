@@ -988,6 +988,10 @@ impl Runtime for ServerRuntime {
             match tokio::time::timeout_at(deadline, rx).await {
                 Ok(Ok(true)) => {}
                 Ok(Ok(false)) => {
+                    // AR3: the human denied the parked call — record
+                    // it against the agent (no dispatch happened, so
+                    // no duration is accumulated).
+                    crate::observability::AGENT_METRICS.note_invocation(&call.agent, "denied", 0);
                     return Err(RuntimeError::Failed("tool call denied by the user".into()));
                 }
                 Ok(Err(_)) => {
@@ -1001,10 +1005,17 @@ impl Runtime for ServerRuntime {
         // Agent errors are already redacted by the agents themselves
         // (AGENTS.md §6); the text is agent output, capped downstream
         // by the engine like every other node output.
-        let result = agent
-            .invoke(&uctx, call.args)
-            .await
-            .map_err(|e| RuntimeError::Failed(e.to_string()))?;
+        let invoke_started = std::time::Instant::now();
+        let result = agent.invoke(&uctx, call.args).await;
+        // AR3: per-agent Prometheus counter — ok / error + dispatch
+        // latency, same registry the chat tool loop feeds.
+        let dispatch_ms = invoke_started.elapsed().as_millis() as u64;
+        crate::observability::AGENT_METRICS.note_invocation(
+            &call.agent,
+            if result.is_ok() { "ok" } else { "error" },
+            dispatch_ms,
+        );
+        let result = result.map_err(|e| RuntimeError::Failed(e.to_string()))?;
         let mut meta = json!({
             "agent": call.agent,
             "approval_id": approval_id.map(|u| u.to_string()),

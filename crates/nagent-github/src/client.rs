@@ -1060,6 +1060,10 @@ fn map_egress_error(e: EgressError) -> GithubError {
         EgressError::Upstream { status, body } => GithubError::Upstream { status, body },
         EgressError::ResponseExceeded { budget } => GithubError::ResponseExceeded { budget },
         EgressError::Transport(msg) => GithubError::Transport(format!("transport: {msg}")),
+        EgressError::CircuitOpen(host) => GithubError::Transport(format!(
+            "circuit breaker open for `{host}` — the host failed repeatedly and is \
+             cooling down; retry shortly"
+        )),
         EgressError::UrlParse(msg) => GithubError::InvalidArguments(format!("url parse: {msg}")),
     }
 }

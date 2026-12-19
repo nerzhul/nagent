@@ -433,6 +433,7 @@ mod tests {
             voice: crate::config::VoiceConfig::default(),
             sandboxes: crate::config::SandboxesConfig::default(),
             reminders: crate::config::RemindersConfig::default(),
+            egress: crate::config::EgressConfig::default(),
         }
     }
 

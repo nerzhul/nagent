@@ -434,6 +434,10 @@ fn map_egress_error(e: EgressError) -> ShortcutError {
         EgressError::Upstream { status, body } => ShortcutError::Upstream { status, body },
         EgressError::ResponseExceeded { budget } => ShortcutError::ResponseExceeded { budget },
         EgressError::Transport(msg) => ShortcutError::Transport(format!("transport: {msg}")),
+        EgressError::CircuitOpen(host) => ShortcutError::Transport(format!(
+            "circuit breaker open for `{host}` — the host failed repeatedly and is \
+             cooling down; retry shortly"
+        )),
         EgressError::UrlParse(msg) => ShortcutError::InvalidArguments(format!("url parse: {msg}")),
     }
 }

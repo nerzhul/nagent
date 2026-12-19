@@ -46,6 +46,22 @@
 # body_limit_bytes = 2_097_152             # DefaultBodyLimit on /v1/* and /api/*
 
 # ---------------------------------------------------------------------------
+# Egress circuit breaker (AR1)
+# ---------------------------------------------------------------------------
+# Per-host breaker on the shared hardened egress client: when a host
+# accumulates `circuit_breaker_failure_threshold` consecutive service
+# failures (transport / DNS errors, 5xx — a 4xx means the service
+# answered and does not count), requests to that host are rejected
+# locally until `circuit_breaker_cooldown_secs` elapse, then one probe
+# request is admitted (half-open). Installed once at boot; every
+# egress client picks it up at construction.
+
+# [egress]
+# circuit_breaker_enabled = true           # master switch (env EGRESS_CIRCUIT_BREAKER_ENABLED)
+# circuit_breaker_failure_threshold = 5    # consecutive service failures that trip the breaker, floored at 1 (env EGRESS_CIRCUIT_BREAKER_FAILURE_THRESHOLD)
+# circuit_breaker_cooldown_secs = 30       # cooldown before a half-open probe (env EGRESS_CIRCUIT_BREAKER_COOLDOWN_SECS)
+
+# ---------------------------------------------------------------------------
 # Origin / Host allow-list (plan S-2)
 # ---------------------------------------------------------------------------
 # Every state-changing route (POST/PUT/PATCH/DELETE) and WebSocket
@@ -136,6 +152,8 @@
 # context_keep_last_messages = 8           # most-recent conversation units kept verbatim when shrinking/compacting, 2..=64 (env LLM_CONTEXT_KEEP_LAST_MESSAGES)
 # max_context_retries = 2                  # compact/shrink attempts after a context_length_exceeded 400, 0..=5 (env LLM_MAX_CONTEXT_RETRIES)
 # max_compactions_per_turn = 3             # cap on history compactions per user turn, 1..=10 (env LLM_MAX_COMPACTIONS_PER_TURN)
+# max_retries = 2                          # round-open retries on retryable upstream errors (5xx/429/connect failures), exponential backoff, 0..=5 (env LLM_MAX_RETRIES); mid-stream failures still fail the round
+# retry_backoff_ms = 500                   # base backoff between round-open retries, doubles each attempt, 100..=10000 (env LLM_RETRY_BACKOFF_MS)
 # tool_prompt_summarize = true             # oversized tool results enter the prompt as a summary; the full payload still streams to the UI and lands in chat_tool_events (env LLM_TOOL_PROMPT_SUMMARIZE)
 # tool_prompt_max_chars = 8000             # char cap above which a tool result is summarized for the model, 256..=1048576 (env LLM_TOOL_PROMPT_MAX_CHARS)
 # context_warn_pct = 80                    # pct at which the context pill suggests a one-click compaction (POST /v1/chat/session/:sid/compact), 1..=100 (env LLM_CONTEXT_WARN_PCT)
@@ -522,6 +540,7 @@
 # max_events_per_run = 5000              # persisted run events kept per run (run_events table)
 # max_artifact_bytes = 1048576           # per-artifact body cap (run_artifacts table)
 # tool_agents = ["local_list_files", "local_read_file", "github_*", "email_*", "caldav_*", "shortcut_*"]  # v2 `tool.<agent>` node allowlist; exact names or `prefix_*`; default covers the daily-digest example (docs/examples/blueprints/daily-digest.json); add "local_exec", "local_write_file", "local_edit_file", "mcp_*" explicitly when a blueprint needs machine access
+# self_review_enabled = false              # HL7: automatic review pass (doc-sync check + the sandbox verify_command) over a successful run's worktree diff, appended to the run result under `self_review` before the run row is finalized; opt-in, never blocks or fails the run (env BLUEPRINTS_SELF_REVIEW_ENABLED)
 # [scheduler]                            # cron schedules over tasks (see docs/scheduler.md); requires [blueprints]
 # enabled = true                         # runtime gate: no routes, no supervisor
 # tick_secs = 30                         # supervisor tick period

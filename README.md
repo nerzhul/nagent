@@ -191,6 +191,9 @@ service under `VOICE_*`.
 | `VOICE_EXTERNAL_ISSUER`      | `nagent-server`                               | Voice split    | JWT `iss` claim.                                                                                              |
 | `REQUEST_TIMEOUT_MS`         | `30000`                                       | HTTP guardrails| Per-request timeout (`tower_http::timeout::TimeoutLayer`) applied to every non-streaming `/v1/*` and `/api/*` route. SSE (`/v1/chat/completions`) stays exempt. Floored at 1 s. |
 | `BODY_LIMIT_BYTES`           | `2097152` (2 MiB)                             | HTTP guardrails| Maximum size of a single HTTP request body, applied via `axum::extract::DefaultBodyLimit` to the whole `/v1/*` and `/api/*` subtree. Oversized uploads are rejected with `413 Payload Too Large` (or a transport-level abort) before they reach a handler. Floored at 1 KiB. |
+| `EGRESS_CIRCUIT_BREAKER_ENABLED` | `true`                                    | Egress (AR1)   | Master switch for the per-host outbound circuit breaker. When a host accumulates `EGRESS_CIRCUIT_BREAKER_FAILURE_THRESHOLD` consecutive service failures (transport / DNS errors, 5xx — a 4xx means the service answered and does not count), requests to that host are rejected locally with `circuit breaker open` until the cooldown elapses, then one probe request is admitted (half-open). Mirrors `[egress].circuit_breaker_enabled`. |
+| `EGRESS_CIRCUIT_BREAKER_FAILURE_THRESHOLD` | `5`                            | Egress (AR1)   | Consecutive service failures that trip the breaker open for one host. Floored at 1. Mirrors `[egress].circuit_breaker_failure_threshold`. |
+| `EGRESS_CIRCUIT_BREAKER_COOLDOWN_SECS` | `30`                                  | Egress (AR1)   | Cooldown before an open circuit admits a half-open probe, in seconds. Mirrors `[egress].circuit_breaker_cooldown_secs`. |
 | `NAGENT_ALLOWED_ORIGINS`     | _(empty → derived from `BIND_ADDR`)_          | Origin/Host guard| Comma-separated list of `Origin` allow-list entries (`scheme://host[:port]`). Empty by default — the allow-list is derived from `[server].bind_addr` (loopback names plus the bind host; a wildcard bind `0.0.0.0`/`::` also derives `127.0.0.1`/`[::1]`/`localhost` with `http`). Mirrors `[server].allowed_origins].origins` in TOML. |
 | `LLM_RATE_PER_MIN`           | `30`                                          | Rate limits    | Inbound LLM HTTP requests allowed per source IP per minute (`/v1/chat/completions`, `/v1/models`).           |
 | `WEBHOOKS_ENABLED`           | `true`                                        | Webhooks       | Master switch for `POST /api/webhooks/:source`. Mirrors `[webhooks].enabled`. See `docs/webhooks.md`.        |
@@ -230,6 +233,8 @@ service under `VOICE_*`.
 | `AGENTS_ENABLED`             | `true`                                        | Chat agents    | Master switch for server-side chat agents. With the `tool-search-agent` feature on, the LLM-facing `tools=[]` is now a dynamic surface — the proxy always ships `search_tools` plus a per-round BM25 pre-selection plus the per-session discovered-tools set, so adding an agent no longer grows the payload on every round. When `false` the registry is empty and the proxy sends no `tools` field. |
 | `LLM_MAX_TOOL_ROUNDS`        | `4`                                           | LLM proxy      | Maximum tool-call rounds per user turn before the proxy aborts.                                                 |
 | `LLM_MAX_AUTO_CONTINUES`      | `1`                                           | LLM proxy      | Max number of auto-continue rounds when the upstream reasoning model hits `finish_reason: "length"` mid-reasoning (qwen3.5 with reasoning on, DeepSeek-R1). Set to `0` to disable. |
+| `LLM_MAX_RETRIES`             | `2`                                           | LLM proxy (AR2) | Maximum retry attempts at round open on retryable upstream errors (5xx, 429, connection-level failures) before any token is streamed. Exponential backoff from `LLM_RETRY_BACKOFF_MS`. Mid-stream failures still fail the round. Clamped to `0..=5`. Mirrors `[llm].max_retries`. |
+| `LLM_RETRY_BACKOFF_MS`        | `500`                                         | LLM proxy (AR2) | Base backoff between round-open retries in milliseconds; doubles each attempt (500, 1000, 2000, …). Clamped to `100..=10000`. Mirrors `[llm].retry_backoff_ms`. |
 | `LLM_TOOL_DEBUG_LOG_PATH`     | _(unset)_                                     | LLM proxy      | When set, appends one JSON event per line (JSONL, mode `0600`) recording every tool-loop event — per-round `tools=[]`, `search_tools` queries/hits, dispatches, results, guard trips — to this path. Credential-looking keys are redacted, strings truncated to `LLM_TOOL_DEBUG_MAX_FIELD_BYTES`. Sensitive: may contain user message content. TOML key `[llm].tool_debug_log_path`. See `docs/architecture/tool-loading.md` §10. |
 | `LLM_TOOL_DEBUG_MAX_FIELD_BYTES` | `4096`                                    | LLM proxy      | Per-string truncation cap (bytes) applied to logged arguments/payloads/message text. Clamped `256..=1048576`. TOML key `[llm].tool_debug_max_field_bytes`. |
 | `WEB_FETCH_ALLOW_PUBLIC`     | `false`                                       | `web_fetch`    | When `true`, the agent may reach public IP ranges (SSRF defence still blocks loopback/RFC1918).               |
@@ -391,6 +396,7 @@ on `nagent-server` at all (unknown TOML keys are rejected at boot):
 | `[server.limits].request_timeout_ms`, `[server.limits].body_limit_bytes` | `REQUEST_TIMEOUT_MS`, `BODY_LIMIT_BYTES` | HTTP transport guardrails (S-1) on this server. |
 | `[server.allowed_origins].*`      | `NAGENT_ALLOWED_ORIGINS`    | `Origin` / `Host` allow-list (plan S-2). Empty = derived from `bind_addr` (wildcard binds also derive the loopback names with `http`). |
 | `[server.rate_limits].llm_per_min` | `LLM_RATE_PER_MIN`          | Per-IP LLM bucket on this server. |
+| `[egress].*`                   | `EGRESS_CIRCUIT_BREAKER_*`  | Per-host outbound circuit breaker (AR1): `circuit_breaker_enabled`, `circuit_breaker_failure_threshold`, `circuit_breaker_cooldown_secs`. See "Environment variables" above. |
 | `[server.rate_limits].webhooks_per_min` | `WEBHOOKS_RATE_PER_MIN` | Per-IP bucket for `POST /api/webhooks/:source`. |
 | `[webhooks].*`                | `WEBHOOKS_*`                | Inbound webhook receiver + drain (plan 1796658886857 Axis 3 §3.4; drain plan 1797490828000 P1-4). See `docs/webhooks.md`. |
 | `[monitors].*`                | `MONITORS_*`                | Polling monitors over tasks (plan 1797490828000, P1-4). See `docs/monitors.md`. |
@@ -598,16 +604,10 @@ exposes its own login route; the operator enables a subset via
 | Backend   | Login route(s)                                      | Storage                  | Notes |
 | --------- | --------------------------------------------------- | ------------------------ | ----- |
 | `local`   | `POST /api/auth/login/password`                     | argon2id in `users.password_hash` | Argon2id with OWASP 2025 default parameters (m = 19 MiB, t = 2, p = 1). Passwords are never logged, never echoed back to the client. |
-| `oidc`    | `GET /api/auth/login/oidc/start` + `/callback`       | none (IdP is the source of truth) | PKCE + state persisted in the `pending_oidc_states` table. Auto-provisioning is on by default — first login creates a `users` row keyed on the IdP's email claim. Set `auth.oidc.auto_provision = false` to reject unknown emails with `403`. |
+| `oidc`    | `GET /api/auth/login/oidc/start` + `/callback`       | none (IdP is the source of truth) | Authorization-code + PKCE flow (S256). The in-flight PKCE verifier / nonce / CSRF token live in a short-lived in-memory store keyed by the `state` parameter (10-minute TTL, single-use — a callback cannot be replayed). ID tokens are verified against the IdP's JWKS (`iss` / `aud` / `exp` / `nonce` + signature). Auto-provisioning is on by default — first login creates a `users` row keyed on the IdP's email claim, labelled `oidc:<issuer>`. Set `auth.oidc.auto_provision = false` to reject unknown emails with `403`. |
 | `passkey` | `POST /api/auth/login/passkey/{start,finish}`       | WebAuthn credentials in `passkeys` | Discoverable credentials (no `userHandle` round-trip). `webauthn-rs` 0.6.2 with `conditional-ui` + `resident-key-support` features. The registration ceremony is gated by `RequireAuth` and `auth.passkey.self_registration` (default `true`). |
 
-The OIDC handlers accept the `state` and `nonce` standard claims and
-verify them, but the JWT signature is not checked against the IdP's
-JWKS yet — the verification path is logged as a TODO in
-`crates/nagent-server/src/auth/oidc.rs`. HTTPS deployments where the
-transport already authenticates the IdP are unaffected; operators
-sensitive to network-level attacks should keep OIDC disabled until
-the JWKS check lands.
+The OIDC backend is fully functional: discovery (`<issuer>/.well-known/openid-configuration` + its JWKS) runs once at boot, so Dex, Keycloak, Authentik, Zitadel and any OIDC-compliant IdP work without IdP-specific code. When discovery fails (issuer unreachable at boot), the server still starts and the OIDC routes stay unmounted — the other backends are unaffected. `auth.oidc.required_groups` enforces a group allow-list read from the `auth.oidc.role_claim` claim (default `groups`; accepts a JSON array or a space-separated string): a user holding none of the required groups is refused with `403` and no session is minted.
 
 The backends share one DB-backed session table (`sessions`) and one
 user table (`users`). A user created via the local backend can log
@@ -1356,6 +1356,7 @@ max_run_seconds = 300
 max_concurrent_runs_per_user = 2
 max_runs_per_blueprint = 50
 tool_agents = ["local_list_files", "local_read_file", "github_*"]
+self_review_enabled = false
 ```
 
 Equivalent env vars (env always wins over TOML):
@@ -1376,6 +1377,7 @@ Equivalent env vars (env always wins over TOML):
 | `max_events_per_run` | `BLUEPRINTS_MAX_EVENTS_PER_RUN` |
 | `max_artifact_bytes` | `BLUEPRINTS_MAX_ARTIFACT_BYTES` |
 | `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) |
+| `self_review_enabled` | `BLUEPRINTS_SELF_REVIEW_ENABLED` — automatic review pass (doc-sync check + the sandbox `verify_command`) over a successful run's worktree diff, appended to the run result under `self_review` before the run row is finalized (HL7). Opt-in; never blocks or fails the run. |
 
 Blueprints are per-user, so the subsystem is mounted only when
 `auth.enabled = true` and a credentials key is configured

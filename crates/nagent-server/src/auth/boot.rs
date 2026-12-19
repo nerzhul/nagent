@@ -358,6 +358,7 @@ mod tests {
             voice: Default::default(),
             sandboxes: Default::default(),
             reminders: Default::default(),
+            egress: Default::default(),
         }
     }
 

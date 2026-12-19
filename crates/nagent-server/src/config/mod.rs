@@ -30,6 +30,7 @@ pub mod blueprints;
 pub mod chat;
 pub mod consolidation;
 pub mod documents;
+pub mod egress;
 pub mod limits;
 pub mod llm;
 pub mod monitors;
@@ -70,6 +71,7 @@ pub use blueprints::BlueprintsConfig;
 pub use chat::ChatConfig;
 pub use consolidation::ConsolidationConfig;
 pub use documents::DocumentsConfig;
+pub use egress::EgressConfig;
 pub use limits::LimitsConfig;
 pub use llm::{
     LlmAuthMode, LlmConfig, LlmProvider, ReasoningDefaultLevel, ReasoningModelCapability,

@@ -11,6 +11,7 @@ use crate::config::blueprints::BlueprintsConfig;
 use crate::config::chat::ChatConfig;
 use crate::config::consolidation::ConsolidationConfig;
 use crate::config::documents::DocumentsConfig;
+use crate::config::egress::EgressConfig;
 use crate::config::env_opt;
 use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
@@ -142,6 +143,10 @@ pub struct Config {
     /// the `reminder_*` / `timer_*` agents get their sources wired.
     /// Requires the auth DB (reminders are per-user rows).
     pub reminders: RemindersConfig,
+    /// `[egress]` — outbound circuit-breaker knobs (AR1). The breaker
+    /// is installed once at boot (`app::build_app`) and picked up by
+    /// every `nagent_support::egress::EgressClient` at construction.
+    pub egress: EgressConfig,
 }
 
 impl Config {
@@ -205,6 +210,7 @@ impl Config {
             SandboxesConfig::from_env_with_toml(toml.and_then(|t| t.sandboxes.as_ref()))?;
         let reminders =
             RemindersConfig::from_env_with_toml(toml.and_then(|t| t.reminders.as_ref()))?;
+        let egress = EgressConfig::from_env_with_toml(toml.and_then(|t| t.egress.as_ref()))?;
         agents.sandboxes = nagent_agents::SandboxAgentConfig {
             sandbox_enabled: sandboxes.enabled,
             allowed_commands: sandboxes.allowed_commands.clone(),
@@ -239,6 +245,7 @@ impl Config {
             voice,
             sandboxes,
             reminders,
+            egress,
         })
     }
 

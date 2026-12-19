@@ -156,11 +156,15 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"], op
 # consumes the engine through that crate.
 meval = { version = "0.2", optional = true }
 argon2 = "0.5"
-# `openidconnect` was dropped: `auth/oidc.rs` is a stub that parses
-# the claims itself, so nothing imported the crate, and it pinned
-# `rsa ^0.9`, which has no release fixing RUSTSEC-2023-0071.
-# Re-declare it (>= 4.1, needs `rsa` 0.10) when the JWKS signature
-# verification lands.
+# OIDC authorization-code + PKCE flow (`auth/oidc.rs`): discovery,
+# JWKS signature verification, token exchange. Default features carry
+# the `reqwest` + `rustls-tls` backend, so the client shares the
+# workspace TLS stack. NOTE: 4.1.0 (the latest release) still pins
+# `rsa ^0.9.2` as a required dep; the Marvin advisory against rsa 0.9
+# (RUSTSEC-2023-0071) is covered by the pre-existing ignore in
+# `.cargo/audit.toml` — nagent only ever verifies signatures with
+# public keys (OIDC ID tokens, WebAuthn), never decrypts.
+openidconnect = "4.1"
 
 # Pinned to `=0.6.2` so a future dev-build cannot slip in via
 # semver-compatible ranges; `cargo-deny` mirrors the constraint.
@@ -208,6 +212,9 @@ humantime = { workspace = true }
 oauth2 = { version = "5", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [dev-dependencies]
+# HS256 signing for the mock-IdP OIDC round-trip test (already in the
+# workspace graph via nagent-support — no new compilation).
+jsonwebtoken = { workspace = true }
 # `shortcut-agent` is deliberately out of `all-agents`; test builds
 # re-enable it explicitly so the shortcut e2e tests keep exercising
 # the opt-in agent.
