@@ -2993,8 +2993,10 @@ dependencies = [
 name = "nagent-tts"
 version = "0.1.0"
 dependencies = [
+ "espeak-rs",
  "hound",
  "nagent-support",
+ "ort",
  "piper-rs",
  "serde",
  "serde_json",

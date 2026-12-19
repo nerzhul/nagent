@@ -28,7 +28,7 @@ The workspace has ten crates, listed under `Cargo.toml`
 | `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. Migrations are periodically squashed (plan 1797500000001 C1): `0001_baseline` carries the full schema as of the squash point, followed by the incremental migrations (`0002`+); pre-squash deployments are reconciled by the compatibility shim in `src/migrate.rs` (`ensure_baseline_compat`) before the migrator runs — it rewrites version 1 to the baseline, drops the superseded versions, and renumbers the surviving incrementals, failing closed when a database stopped below the squash point. | infra |
 | `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881, v2 tool nodes per plan 1796658886857 §4.2 P1-2, typed ports per plan 1797432465368): graph model (`PortType` / `PortSpec` declared ports, graph `version` stays 1), validation (DAG/ports/caps + the edge type-compatibility matrix — exact match, scalar→`text`, any→`json`; `text→number|bool` rejected at save, never coerced), topological execution, `{{port}}` template rendering with the untrusted-input fence, and v2 `tool.<agent>` nodes (args templating + parked-approval events; typed edge values override the rendered args after `render_args`, untrusted text keeping its fence). Runtime primitives (LLM, external fetchers, agent registry + approval channel) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
 | `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. The `Agent` trait carries `parameters_schema()` (LLM tool args) and, since the typed-ports plan 1797432465368, `output_schema()` (default `None`): a JSON schema whose `x-extract` JSON pointers name the blueprint node's typed output ports — the pilot agents are `github_list_prs` / `github_list_issues` (`number`) and `shortcut_search_stories` (`id`). | domain |
-| `crates/nagent-tts` | Piper TTS engine behind a plain `TtsSettings` projection (plus the mock synthesizer for tests). | infra |
+| `crates/nagent-tts` | TTS engines behind a plain `TtsSettings` projection: Piper (default, `tts` cargo feature) and Kokoro-82M (opt-in, `kokoro` cargo feature — plan 1797500000003), plus the mock synthesizer for tests. `TtsSettings::engine` selects the backend at boot. | infra |
 | `crates/nagent-server` | The `axum` HTTP server (§1, §3). One of the two binaries in the workspace — voice-less by construction since the voice split (plan 1791998742957). | transport |
 | `crates/nagent-voice-service` | The standalone STT (Whisper WebSocket `/ws`) + TTS (`/v1/audio/*`) binary (§1.4). The other binary in the workspace. Stateless; authenticates browser traffic with the HMAC JWT minted by `nagent-server`. | transport |
 
@@ -191,9 +191,12 @@ Since the voice split (plan 1791998742957) the main server never
 compiles voice code — there is no embedded mode and no cargo feature
 to toggle. `crates/nagent-voice-service` is a second binary that
 serves the exact routes the server used to serve in-process. Its
-whisper-rs STT backend and Piper TTS engine are always compiled in as
-well; on/off is runtime config (`[stt].enabled`, `stt.backend`,
-`[tts].enabled`), and only the `whisper-rs-*` GPU variants are
+whisper-rs STT backend and the Piper TTS engine are always compiled
+in as well; on/off is runtime config (`[stt].enabled`, `stt.backend`,
+`[tts].enabled`), the TTS engine is runtime-selected
+(`[tts].engine` = `"piper"` default or `"kokoro"`), and only the
+`whisper-rs-*` GPU variants and the Kokoro engine (`nagent-tts/kokoro`
+— ort/ONNX runtime + espeak-ng G2P, plan 1797500000003) are
 build-time cargo features:
 
 - `GET /ws?token=<jwt>` — the STT WebSocket (same `stt-proto` wire as
@@ -201,8 +204,9 @@ build-time cargo features:
   `EndSession` in, `PartialTranscript` / `FinalTranscript` out). The
   whisper backend, worker pool, session map, result router and
   watchdog live in its `src/stt/`.
-- `POST /v1/audio/speech`, `GET /v1/audio/voices` — the Piper TTS
-  routes (`src/tts_routes.rs` over `nagent-tts`).
+- `POST /v1/audio/speech`, `GET /v1/audio/voices` — the TTS routes
+  (`src/tts_routes.rs` over `nagent-tts`; engine = Piper or Kokoro per
+  `[tts].engine`, see `docs/tts.md`).
 - `GET /healthz` — liveness probe.
 - `GET /metrics` — process-wide run/approval counters (Prometheus text; HL3).
 

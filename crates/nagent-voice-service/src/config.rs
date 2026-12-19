@@ -185,6 +185,12 @@ impl Default for SttSection {
 pub struct TtsSection {
     #[serde(default)]
     pub enabled: bool,
+    /// Engine: `"piper"` (default) or `"kokoro"` (plan 1797500000003).
+    /// Kokoro also requires the `nagent-tts/kokoro` cargo feature at
+    /// build time; when the feature is off, boot warns and the
+    /// `/v1/audio/*` routes stay unregistered.
+    #[serde(default = "default_engine")]
+    pub engine: String,
     #[serde(default = "default_tts_model_dir")]
     pub model_dir: String,
     #[serde(default = "default_voice_en")]
@@ -209,6 +215,9 @@ pub struct TtsSection {
     pub synth_queue_timeout_ms: u64,
 }
 
+fn default_engine() -> String {
+    "piper".to_string()
+}
 fn default_tts_model_dir() -> String {
     "/models/piper".to_string()
 }
@@ -217,6 +226,18 @@ fn default_voice_en() -> String {
 }
 fn default_voice_fr() -> String {
     "fr_FR-upmc-medium".to_string()
+}
+/// Engine-aware default voice ids (plan 1797500000003 step 7): when
+/// the engine is Kokoro and the operator left the voice at the Piper
+/// default, project onto the highest-graded Kokoro voices instead —
+/// `af_heart` (EN, grade A) and `ff_siwis` (the only FR voice,
+/// grade B/B−). An explicitly configured voice is always kept as-is,
+/// and Piper deployments never see a behaviour change.
+fn kokoro_default_voice_en() -> String {
+    "af_heart".to_string()
+}
+fn kokoro_default_voice_fr() -> String {
+    "ff_siwis".to_string()
 }
 fn default_lang() -> String {
     "en".to_string()
@@ -241,6 +262,7 @@ impl Default for TtsSection {
     fn default() -> Self {
         Self {
             enabled: false,
+            engine: default_engine(),
             model_dir: default_tts_model_dir(),
             voice_en: default_voice_en(),
             voice_fr: default_voice_fr(),
@@ -258,11 +280,26 @@ impl Default for TtsSection {
 
 impl From<&TtsSection> for nagent_tts::TtsSettings {
     fn from(t: &TtsSection) -> Self {
+        // Engine-aware voice defaults: switching `engine` to kokoro
+        // without touching the voice ids projects the Piper defaults
+        // onto the Kokoro equivalents (see `kokoro_default_voice_*`).
+        let kokoro = t.engine == "kokoro";
+        let voice_en = if kokoro && t.voice_en == default_voice_en() {
+            kokoro_default_voice_en()
+        } else {
+            t.voice_en.clone()
+        };
+        let voice_fr = if kokoro && t.voice_fr == default_voice_fr() {
+            kokoro_default_voice_fr()
+        } else {
+            t.voice_fr.clone()
+        };
         Self {
             enabled: t.enabled,
+            engine: t.engine.clone(),
             model_dir: PathBuf::from(&t.model_dir),
-            voice_en: t.voice_en.clone(),
-            voice_fr: t.voice_fr.clone(),
+            voice_en,
+            voice_fr,
             default_lang: t.default_lang.clone(),
             max_input_chars: t.max_input_chars,
             synth_concurrency: t.synth_concurrency,
@@ -440,6 +477,9 @@ fn apply_env_overrides(cfg: &mut VoiceServiceConfig) {
         && let Ok(b) = v.parse()
     {
         cfg.tts.enabled = b;
+    }
+    if let Some(v) = env_opt("VOICE_TTS_ENGINE") {
+        cfg.tts.engine = v;
     }
     if let Some(v) = env_opt("VOICE_TTS_MODEL_DIR") {
         cfg.tts.model_dir = v;

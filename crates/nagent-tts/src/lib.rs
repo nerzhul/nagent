@@ -1,4 +1,5 @@
-//! `nagent-tts` — local text-to-speech engine (Piper ONNX).
+//! `nagent-tts` — local text-to-speech engine (Piper ONNX, with an
+//! opt-in Kokoro-82M backend).
 //!
 //! the Piper engine and its supporting types
 //! (`Synthesizer` trait, `TtsEngine`, `MockSynthesizer`,
@@ -10,13 +11,16 @@
 //! ## Public surface
 //!
 //! - [`TtsEngine`] — the facade used by the HTTP route. Cheap to
-//!   clone via `Arc<TtsEngine>`.
+//!   clone via `Arc<TtsEngine>`. The backend is selected by
+//!   [`TtsSettings::engine`] (`"piper"` default, `"kokoro"` opt-in).
 //! - [`TtsSettings`] — the plain per-engine config the crate
 //!   reads; `nagent-server` builds one from its own
 //!   `[tts]` config section so the two stay decoupled.
 //! - [`Synthesizer`] trait — implemented by [`MockSynthesizer`]
-//!   (always available) and [`PiperSynthesizer`] (only when the
-//!   `tts` cargo feature is on).
+//!   (always available), [`PiperSynthesizer`] (only when the
+//!   `tts` cargo feature is on) and the Kokoro synthesizer (only
+//!   when the `kokoro` cargo feature is on — see the `kokoro`
+//!   module).
 //! - [`TtsError`] — the error enum the route layer maps to HTTP
 //!   statuses.
 //!
@@ -25,6 +29,9 @@
 //! (they depend on axum and the server's state type).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(feature = "kokoro")]
+pub mod kokoro;
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -95,9 +102,15 @@ pub struct TtsSettings {
     /// returns `Ok(None)` from [`TtsEngine::load`) and the HTTP
     /// layer simply does not register `/v1/audio/*` routes.
     pub enabled: bool,
-    /// Directory holding the Piper voice checkpoints
-    /// (`<voice>.onnx` + `<voice>.onnx.json`). Ignored when
-    /// `enabled` is `false`.
+    /// Engine selection: `"piper"` (default) or `"kokoro"`. Kokoro
+    /// also requires the `kokoro` cargo feature at build time; an
+    /// unknown engine fails [`TtsEngine::load`] with a loud error so
+    /// a config typo does not silently boot the wrong engine.
+    pub engine: String,
+    /// Directory holding the engine's model files. Piper: `<voice>.onnx`
+    /// and `<voice>.onnx.json` per voice. Kokoro: `onnx/model*.onnx`,
+    /// `voices/<voice>.bin` and `tokenizer.json` (see the `kokoro`
+    /// module). Ignored when `enabled` is `false`.
     pub model_dir: PathBuf,
     /// Default voice id used when the request specifies a
     /// non-French language without a voice override.
@@ -568,20 +581,82 @@ impl TtsEngine {
     /// cannot find the voices; we want a loud boot-time signal rather
     /// than a silent runtime 503 on every request.
     ///
-    /// Returns `Ok(None)` with a startup warning when the `tts`
-    /// cargo feature is **off** even if `settings.enabled` is `true`:
-    /// the binary has no `piper-rs` compiled in, so we cannot honour
-    /// the request. The warning tells the operator to rebuild with
-    /// `--features nagent-tts/tts`.
+    /// The engine is selected by `settings.engine` (`"piper"` — the
+    /// default — or `"kokoro"`); an unknown value is a hard error so
+    /// a config typo cannot silently boot the wrong engine.
+    ///
+    /// Returns `Ok(None)` with a startup warning when the selected
+    /// engine's cargo feature is **off** even if `settings.enabled` is
+    /// `true`: the binary has no engine compiled in, so we cannot
+    /// honour the request. The warning tells the operator which
+    /// feature to build with (`nagent-tts/tts` or
+    /// `nagent-tts/kokoro`).
     pub async fn load(settings: &TtsSettings) -> Result<Option<Self>, TtsError> {
         if !settings.enabled {
             info!("TTS disabled; /v1/audio/* routes will not be registered");
             return Ok(None);
         }
+        // Validate the engine selector before any model-dir I/O.
+        if settings.engine != "piper" && settings.engine != "kokoro" {
+            return Err(TtsError::Synth(format!(
+                "unknown TTS engine: {} (expected piper|kokoro)",
+                settings.engine
+            )));
+        }
+        if settings.engine == "kokoro" {
+            Self::load_kokoro(settings)
+        } else {
+            Self::load_piper(settings)
+        }
+    }
+
+    /// Shared engine construction: the concurrency / queue knobs are
+    /// identical across backends (both are CPU-bound sync inference
+    /// serialised by `synth_lock`), only the synthesizer differs.
+    /// Dead code when neither engine feature is on (both loaders
+    /// return `Ok(None)` in that case).
+    #[cfg(any(feature = "tts", feature = "kokoro"))]
+    fn from_parts(inner: Arc<dyn Synthesizer>, settings: &TtsSettings) -> Self {
+        Self {
+            inner,
+            default_voice_en: settings.voice_en.clone(),
+            default_voice_fr: settings.voice_fr.clone(),
+            default_lang: settings.default_lang.clone(),
+            max_input_chars: settings.max_input_chars,
+            synth_lock: std::sync::Mutex::new(()),
+            synth_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                settings.synth_concurrency.max(1),
+            )),
+            synth_queue: if settings.synth_max_queue > 0 {
+                Some(nagent_support::cpu::BoundedQueue {
+                    semaphore: Arc::new(tokio::sync::Semaphore::new(settings.synth_max_queue)),
+                    max_waiters: settings.synth_max_queue,
+                })
+            } else {
+                None
+            },
+            synth_queue_timeout: if settings.synth_queue_timeout_ms > 0 {
+                Some(std::time::Duration::from_millis(
+                    settings.synth_queue_timeout_ms,
+                ))
+            } else {
+                None
+            },
+        }
+    }
+
+    /// Piper backend (`tts` cargo feature). Without the feature: a
+    /// loud warning + `Ok(None)` so the GPU build targets (which do
+    /// not opt in) skip the espeak-ng / libclang / libssl-dev build
+    /// dependencies entirely.
+    fn load_piper(settings: &TtsSettings) -> Result<Option<Self>, TtsError> {
+        // The feature-off branch below never touches the settings;
+        // this keeps the parameter "used" in every feature combo.
+        let _ = settings;
         #[cfg(not(feature = "tts"))]
         {
             warn!(
-                "TTS enabled but the crate was built without the `tts` cargo feature; \
+                "TTS engine=piper but the crate was built without the `tts` cargo feature; \
                  rebuild with `--features nagent-tts/tts` to enable Piper. \
                  /v1/audio/* routes will not be registered."
             );
@@ -604,32 +679,43 @@ impl TtsEngine {
                     "Piper TTS engine ready"
                 );
             }
-            Ok(Some(Self {
-                inner: Arc::new(piper),
-                default_voice_en: settings.voice_en.clone(),
-                default_voice_fr: settings.voice_fr.clone(),
-                default_lang: settings.default_lang.clone(),
-                max_input_chars: settings.max_input_chars,
-                synth_lock: std::sync::Mutex::new(()),
-                synth_semaphore: Arc::new(tokio::sync::Semaphore::new(
-                    settings.synth_concurrency.max(1),
-                )),
-                synth_queue: if settings.synth_max_queue > 0 {
-                    Some(nagent_support::cpu::BoundedQueue {
-                        semaphore: Arc::new(tokio::sync::Semaphore::new(settings.synth_max_queue)),
-                        max_waiters: settings.synth_max_queue,
-                    })
-                } else {
-                    None
-                },
-                synth_queue_timeout: if settings.synth_queue_timeout_ms > 0 {
-                    Some(std::time::Duration::from_millis(
-                        settings.synth_queue_timeout_ms,
-                    ))
-                } else {
-                    None
-                },
-            }))
+            Ok(Some(Self::from_parts(Arc::new(piper), settings)))
+        }
+    }
+
+    /// Kokoro backend (`kokoro` cargo feature). Without the feature: a
+    /// loud warning + `Ok(None)`, same contract as [`Self::load_piper`].
+    fn load_kokoro(settings: &TtsSettings) -> Result<Option<Self>, TtsError> {
+        // The feature-off branch below never touches the settings;
+        // this keeps the parameter "used" in every feature combo.
+        let _ = settings;
+        #[cfg(not(feature = "kokoro"))]
+        {
+            warn!(
+                "TTS engine=kokoro but the crate was built without the `kokoro` cargo feature; \
+                 rebuild with `--features nagent-tts/kokoro` to enable Kokoro. \
+                 /v1/audio/* routes will not be registered."
+            );
+            Ok(None)
+        }
+        #[cfg(feature = "kokoro")]
+        {
+            let kokoro = kokoro::KokoroSynthesizer::discover(&settings.model_dir)?;
+            let count = kokoro.voices().len();
+            if count == 0 {
+                warn!(
+                    model_dir = %settings.model_dir.display(),
+                    "TTS engine=kokoro but no voices found in model_dir; \
+                     /v1/audio/* routes will respond with an error until voices are added"
+                );
+            } else {
+                info!(
+                    model_dir = %settings.model_dir.display(),
+                    voices = count,
+                    "Kokoro TTS engine ready"
+                );
+            }
+            Ok(Some(Self::from_parts(Arc::new(kokoro), settings)))
         }
     }
 
@@ -855,8 +941,27 @@ fn encode_wav(out: &SynthOutput) -> Result<Vec<u8>, TtsError> {
 /// Locate the directory containing the bundled `espeak-ng-data/`
 /// phoneme + voice tables and expose it via the
 /// `PIPER_ESPEAKNG_DATA_DIRECTORY` env var that `espeak-rs` reads at
-/// init time. Shared boot helper for every binary that loads Piper
-/// (currently `nagent-voice-service`).
+/// init time. Shared boot helper for every binary that loads an
+/// espeak-ng-backed engine (Piper and Kokoro; currently
+/// `nagent-voice-service`).
+///
+/// Two layout quirks are handled here:
+///
+/// 1. **Executable location** — the classic cargo layout puts test
+///    binaries at `<target>/<profile>/deps/`, while current cargo
+///    nests them at `<target>/<profile>/build/<pkg>/<meta>/out/`.
+///    Walking up from the executable until a `build/` directory is
+///    found works for both (and for plain binaries at
+///    `<target>/<profile>/<name>`).
+/// 2. **Build-script output nesting** — `espeak-rs-sys` outputs live
+///    either at `build/espeak-rs-sys-<meta>/out/share` (classic) or
+///    `build/espeak-rs-sys/<meta>/out/share` (current cargo); both
+///    forms are scanned.
+///
+/// Without this, the scan silently found nothing and fell back to
+/// `/usr/share` — on hosts whose system `espeak-ng-data` is a
+/// different vintage than the bundled one, voices the bundled tables
+/// accept (e.g. `fr-fr`) were rejected at runtime.
 pub fn setup_espeak_data_dir() {
     use std::path::PathBuf;
 
@@ -872,25 +977,50 @@ pub fn setup_espeak_data_dir() {
         None
     };
 
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(target_dir) = exe.parent().and_then(|p| p.parent())
-        && let Ok(rd) = std::fs::read_dir(target_dir.join("build"))
+    // Walk up from the executable until a `build/` directory shows up
+    // (covers deps/, build/<pkg>/<meta>/out/ and top-level binaries).
+    let mut build_dir: Option<PathBuf> = None;
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent().map(|p| p.to_path_buf());
+        while let Some(dir) = cur {
+            let candidate = dir.join("build");
+            if candidate.is_dir() {
+                build_dir = Some(candidate);
+                break;
+            }
+            cur = dir.parent().map(|p| p.to_path_buf());
+        }
+    }
+
+    if let Some(build_dir) = build_dir
+        && let Ok(rd) = std::fs::read_dir(&build_dir)
     {
-        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = rd
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().to_string();
-                if !name.starts_with("espeak-rs-sys-") {
-                    return None;
+        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            // Both layouts: `espeak-rs-sys-<meta>` (classic) and
+            // `espeak-rs-sys` (nested, cargo >= 1.100).
+            if !name.starts_with("espeak-rs-sys") {
+                continue;
+            }
+            let entry_path = e.path();
+            // Classic: the data sits directly under this dir; nested:
+            // `<meta>` subdirectories hold the outputs.
+            let mut out_shares = vec![entry_path.join("out").join("share")];
+            if let Ok(subs) = std::fs::read_dir(&entry_path) {
+                out_shares.extend(subs.flatten().map(|s| s.path().join("out").join("share")));
+            }
+            for out_share in out_shares {
+                if let Some(p) = find_data(&out_share) {
+                    // Rank by the freshness of the data dir itself so
+                    // the most recent build's tables win.
+                    let modified = std::fs::metadata(p.join("espeak-ng-data"))
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    candidates.push((modified, p));
                 }
-                let out_share = e.path().join("out").join("share");
-                let modified = e
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                find_data(&out_share).map(|p| (modified, p))
-            })
-            .collect();
+            }
+        }
         candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
         if let Some((_, path)) = candidates.into_iter().next() {
             // FIXME: Audit that the environment access only happens in single-threaded code.

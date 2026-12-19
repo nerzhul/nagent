@@ -15,7 +15,8 @@ no audio or transcript can ever leak across sessions.
 - `crates/stt-proto` — wire types and `postcard` codec for the WS protocol.
 - `crates/stt-core` — `WhisperBackend` trait, `whisper-rs` implementation,
   inference worker and queue.
-- `crates/nagent-tts` — Piper TTS engine (`TtsSettings` projection + mock).
+- `crates/nagent-tts` — TTS engines (`TtsSettings` projection + mock):
+  Piper (default) and Kokoro-82M (opt-in `kokoro` feature).
 - `crates/nagent-server` — `axum` HTTP server (web UI, LLM proxy, agents,
   auth, documents), embedded static frontend. Voice-less by construction.
 - `crates/nagent-voice-service` — the standalone STT (Whisper WebSocket
@@ -87,12 +88,14 @@ and `.env` files still override any TOML values.
 `nagent-server` exposes the agent features. `nagent-voice-service` has **no
 on/off voice features**: the whisper-rs STT backend and the Piper TTS engine
 are always compiled in, and enable/disable is pure runtime config
-(`[stt].enabled` / `stt.backend`, `[tts].enabled` in `voice.toml`, or the
-`VOICE_STT_*` / `VOICE_TTS_*` env vars). The only cargo features left on the
-voice service are the `whisper-rs-*` GPU backend variants, forwarded to
-`stt-core`. The features are combined through the `make` targets and the
-Dockerfile build args (`Dockerfile` for the server, `Dockerfile.voice` for
-the voice service).
+(`[stt].enabled` / `stt.backend`, `[tts].enabled` / `[tts].engine` in
+`voice.toml`, or the `VOICE_STT_*` / `VOICE_TTS_*` env vars). The cargo
+features left on the voice service are the `whisper-rs-*` GPU backend
+variants (forwarded to `stt-core`) and `nagent-tts/kokoro` — the opt-in
+Kokoro-82M TTS engine (plan 1797500000003; runtime-selected via
+`[tts].engine = "kokoro"`). The features are combined through the `make`
+targets and the Dockerfile build args (`Dockerfile` for the server,
+`Dockerfile.voice` for the voice service).
 
 | Feature                         | Crate | Effect                                                                          |
 | ------------------------------- | ----- | ------------------------------------------------------------------------------- |
@@ -1530,15 +1533,29 @@ control. `features.voice_embedded` is always `false` (plan
 flip a flag, restart the server, refresh the
 browser; the UI hides the section that no longer has a backend.
 
-## Text-to-Speech (Piper, local)
+## Text-to-Speech (local: Piper, or Kokoro opt-in)
 
 The Discussion view can read the LLM's replies aloud in the browser
-default-output voice using a fully local [Piper](https://github.com/rhasspy/piper)
-ONNX model. Since the voice split (plan 1791998742957) synthesis runs in the
+default-output voice using a fully local ONNX TTS model. Since the
+voice split (plan 1791998742957) synthesis runs in the
 **standalone `nagent-voice-service` process** (CPU, no GPU required), not in
 `nagent-server`; the browser POSTs to the voice service's
 `/v1/audio/speech` with the JWT from `GET /api/voice/token` and just plays
 the resulting WAV through Web Audio.
+
+Two engines are available, selected by `[tts].engine` (env
+`VOICE_TTS_ENGINE`):
+
+- **`piper`** (default) — [Piper](https://github.com/rhasspy/piper)
+  voices, always compiled in.
+- **`kokoro`** — the [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX)
+  engine (plan 1797500000003): one shared model + per-voice style
+  vectors, noticeably more natural English. Requires the voice
+  service built with `--features nagent-tts/kokoro`; when the feature
+  is off, boot warns and `/v1/audio/*` stays unregistered. Kokoro is
+  **not** the default yet — the benchmark gate in `docs/tts.md`
+  ("Benchmark gate") must pass (EN + FR MOS listening test) before a
+  default flip.
 
 ### Prerequisites
 
@@ -1568,9 +1585,10 @@ sudo dnf install espeak-ng libsonic libpcaudio
 > libpcaudio for audio output. `piper-rs` 0.2's build script bundles
 > espeak-ng + libsonic via CMake but has packaging bugs where it
 > forgets to relay the `-lsonic` and `-lpcaudio` link directives
-> to Cargo. `nagent-voice-service`'s own build script (`build.rs`)
-> re-injects both directives whenever its `tts` cargo feature is
-> enabled, so the link step resolves against the system
+> to Cargo. The build scripts of `nagent-voice-service` and
+> `nagent-tts` (the latter re-emits them for its own test binaries
+> whenever the `tts` or `kokoro` feature is on) re-inject both
+> directives, so the link step resolves against the system
 > `libsonic.so` / `libpcaudio.so` you just installed. If you want
 > fully static links (no runtime deps on either), set
 > `SONIC_LINK_KIND=static` and `PCAUDIO_LINK_KIND=static` at build
@@ -1606,9 +1624,10 @@ and drop the matching files into the voice service's `model_dir` directly.
 | Key | Env var | Default | Purpose |
 |---|---|---|---|
 | `enabled` | `VOICE_TTS_ENABLED` | `false` | Master switch. When off, `/v1/audio/*` routes are not registered and the discussion UI hides the "Read response aloud" checkbox. |
-| `model_dir` | `VOICE_TTS_MODEL_DIR` | `/models/piper` | Directory holding `<voice>.onnx` + `<voice>.onnx.json` files. |
-| `voice_en` | `VOICE_TTS_VOICE_EN` | `en_US-lessac-medium` | English voice used when the request's `lang` is non-French. |
-| `voice_fr` | `VOICE_TTS_VOICE_FR` | `fr_FR-upmc-medium` | French voice used when the request's `lang` starts with `fr`. |
+| `engine` | `VOICE_TTS_ENGINE` | `piper` | Engine selector: `piper` or `kokoro`. An unknown value fails boot with a loud error. `kokoro` also requires the `nagent-tts/kokoro` cargo feature at build time. |
+| `model_dir` | `VOICE_TTS_MODEL_DIR` | `/models/piper` | Piper: directory holding `<voice>.onnx` + `<voice>.onnx.json` files. Kokoro: directory holding `onnx/model_q8f16.onnx` + `tokenizer.json` + `voices/<id>.bin` (see "Kokoro engine" below). |
+| `voice_en` | `VOICE_TTS_VOICE_EN` | `en_US-lessac-medium` | English voice used when the request's `lang` is non-French. With `engine = "kokoro"` and the value left at the Piper default, it projects onto `af_heart` instead. |
+| `voice_fr` | `VOICE_TTS_VOICE_FR` | `fr_FR-upmc-medium` | French voice used when the request's `lang` starts with `fr`. With `engine = "kokoro"` and the value left at the Piper default, it projects onto `ff_siwis` (the only Kokoro FR voice) instead. |
 | `default_lang` | `VOICE_TTS_DEFAULT_LANG` | `en` | Language hint when the client doesn't send one. |
 | `length_scale` | `VOICE_TTS_LENGTH_SCALE` | `1.0` | Piper `length_scale`; `>1.0` = slower, `<1.0` = faster. Per-request `speed` overrides this. |
 | `noise_scale` | `VOICE_TTS_NOISE_SCALE` | `0.667` | Piper upstream default; controls audio variability. |
@@ -1620,6 +1639,7 @@ Example TOML block (mirrors `docs/examples/voice-service.toml.example`):
 ```toml
 [tts]
 enabled = true
+engine = "piper"
 model_dir = "/models/piper"
 voice_en = "en_US-lessac-medium"
 voice_fr = "fr_FR-upmc-medium"
@@ -1627,6 +1647,59 @@ default_lang = "en"
 length_scale = 1.0
 max_input_chars = 2000
 ```
+
+### Kokoro engine (opt-in)
+
+Kokoro-82M is an 82M-parameter TTS model (Apache-2.0) that loads ONE
+shared ONNX model and swaps per-voice 256-float style matrices —
+noticeably more natural English than Piper, single French voice
+(`ff_siwis`, graded B/B−). It is **opt-in** on two axes:
+
+1. **Build time** — the voice service must be compiled with the
+   `nagent-tts/kokoro` cargo feature (pulls in `ort`, the ONNX
+   runtime — prebuilt binaries are downloaded at build time, no
+   system ONNX dependency — and `espeak-rs` for the G2P fast path).
+   Without the feature, `engine = "kokoro"` warns at boot and the
+   `/v1/audio/*` routes stay unregistered.
+2. **Runtime** — `[tts].engine = "kokoro"` (env `VOICE_TTS_ENGINE`).
+   The default voice ids project onto the Kokoro equivalents when
+   left at their Piper defaults (`af_heart` / `ff_siwis`).
+
+```
+# Build with the engine:
+cargo build -p nagent-voice-service --features nagent-tts/kokoro
+# or: make voice-run  (after adding the feature to the Makefile target)
+
+# Download the model + voices (pinned revision, SHA-256 verified):
+./scripts/download-kokoro-voices.sh
+# → writes ./models/kokoro/onnx/model_q8f16.onnx  (~86 MB)
+#          ./models/kokoro/tokenizer.json
+#          ./models/kokoro/voices/{af_heart,ff_siwis}.bin
+
+# Point the voice service at it:
+VOICE_TTS_ENABLED=true VOICE_TTS_ENGINE=kokoro \
+VOICE_TTS_MODEL_DIR=./models/kokoro \
+./target/debug/nagent-voice-service
+```
+
+Notes:
+
+- Kokoro's output is 24 kHz (the WAV header carries it; players and
+  the browser handle the resample transparently).
+- `length_scale` / `noise_scale` / `noise_w` are Piper-specific and
+  ignored by Kokoro in v1 (the model's `speed` input is hardcoded to
+  1.0; plumbing it through is a documented follow-up).
+- Inputs over ~510 phoneme tokens are rejected with an actionable
+  error (the model's context is 512 tokens; text chunking is a
+  follow-up).
+- The G2P fast path is espeak-ng (the same backend Piper uses); a
+  misaki-rs swap is planned before the benchmark gate. Phoneme
+  inventories differ slightly — characters outside the Kokoro vocab
+  are dropped, and a phonemizer output that maps to nothing is an
+  error.
+- **Quality gate before flipping the default**: `docs/tts.md`
+  ("Benchmark gate") — run `scripts/benchmark-tts.sh` against both
+  engines, then a human MOS listening test on the EN + FR samples.
 
 ### HTTP endpoints (on the voice service, `Authorization: Bearer <jwt>`)
 

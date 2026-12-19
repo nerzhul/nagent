@@ -12,6 +12,14 @@ description = "Local Piper ONNX text-to-speech engine, isolated behind a small t
 # `make run-hipblas` opt out and skip espeak-ng / libclang /
 # libssl-dev.
 tts = ["dep:piper-rs"]
+# Kokoro-82M backend (plan 1797500000003): `ort` runs the shared ONNX
+# model (default features pull the `download-binaries` strategy — a
+# prebuilt onnxruntime is fetched at build time, no ONNX source build),
+# `espeak-rs` is the v1 G2P fast path (the misaki-rs swap is a
+# follow-up before the benchmark gate). Off by default: Piper stays
+# the default engine, Kokoro is opt-in via `[tts] engine = "kokoro"`
+# AND this cargo feature.
+kokoro = ["dep:ort", "dep:espeak-rs"]
 
 [dependencies]
 nagent-support = { path = "../nagent-support" }
@@ -22,5 +30,11 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 piper-rs = { version = "0.2", optional = true }
+# Kokoro engine deps (opt-in via the `kokoro` feature). `ort` is pinned
+# to the exact version piper-rs already resolves (feature unification
+# keeps ONE ort-sys in the graph); its default features include
+# `download-binaries` + `ndarray`, which the tensor helpers rely on.
+ort = { version = "=2.0.0-rc.12", optional = true }
+espeak-rs = { version = "0.2", optional = true }
 
 [dev-dependencies]

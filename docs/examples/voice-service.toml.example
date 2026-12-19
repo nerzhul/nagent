@@ -58,32 +58,45 @@ bind_addr = "0.0.0.0:8081"
 # whisper_model_path = "/models/ggml-base.bin"   # REQUIRED when enabled = true and backend = "whisper"
 
 # ---------------------------------------------------------------------------
-# TTS — Piper ONNX, local
+# TTS — local ONNX engine (Piper by default, Kokoro opt-in)
 # ---------------------------------------------------------------------------
-# All voices are CC-BY-NC-SA — see README "Text-to-Speech (Piper)"
-# for attribution. Download voices with scripts/download-piper-voices.sh.
-# The model_dir must contain one <voice>.onnx + <voice>.onnx.json pair
-# per voice. When `enabled = false` the /v1/audio/* routes are not
-# registered.
+# All Piper voices are CC-BY-NC-SA — see README "Text-to-Speech (Piper)"
+# for attribution. Download Piper voices with scripts/download-piper-voices.sh.
+# The `engine` selector picks the backend:
 #
-# Env: VOICE_TTS_ENABLED, VOICE_TTS_MODEL_DIR, VOICE_TTS_VOICE_EN,
-# VOICE_TTS_VOICE_FR, VOICE_TTS_DEFAULT_LANG, VOICE_TTS_LENGTH_SCALE,
-# VOICE_TTS_NOISE_SCALE, VOICE_TTS_NOISE_W, VOICE_TTS_MAX_INPUT_CHARS,
-# VOICE_TTS_SYNTH_CONCURRENCY, VOICE_TTS_SYNTH_MAX_QUEUE,
-# VOICE_TTS_SYNTH_QUEUE_TIMEOUT_MS.
+#   "piper" (default) — model_dir must contain one <voice>.onnx +
+#     <voice>.onnx.json pair per voice.
+#   "kokoro" — the Kokoro-82M engine (plan 1797500000003). Requires
+#     the binary built with `--features nagent-tts/kokoro`; when the
+#     feature is off, boot warns and /v1/audio/* stays unregistered.
+#     model_dir must contain onnx/model_q8f16.onnx (or another
+#     model*.onnx variant), tokenizer.json and voices/<id>.bin files —
+#     download them with scripts/download-kokoro-voices.sh (pinned
+#     revision + SHA-256 verified). Kokoro loads ONE shared model and
+#     swaps per-voice 256-float style matrices; its output is 24 kHz
+#     (Piper voices report their own rate, typically 22.05 kHz).
+#     Quality gate before flipping the default: see docs/tts.md
+#     "Benchmark gate" (MOS listening test, EN + FR).
+#
+# Env: VOICE_TTS_ENABLED, VOICE_TTS_ENGINE, VOICE_TTS_MODEL_DIR,
+# VOICE_TTS_VOICE_EN, VOICE_TTS_VOICE_FR, VOICE_TTS_DEFAULT_LANG,
+# VOICE_TTS_LENGTH_SCALE, VOICE_TTS_NOISE_SCALE, VOICE_TTS_NOISE_W,
+# VOICE_TTS_MAX_INPUT_CHARS, VOICE_TTS_SYNTH_CONCURRENCY,
+# VOICE_TTS_SYNTH_MAX_QUEUE, VOICE_TTS_SYNTH_QUEUE_TIMEOUT_MS.
 # (Also: VOICE_SERVICE_CONFIG selects the config file path itself.)
 #
 # [tts]
 # enabled = false
-# model_dir = "/models/piper"
-# voice_en = "en_US-lessac-medium"
-# voice_fr = "fr_FR-upmc-medium"
+# engine = "piper"                           # "piper" (default) | "kokoro"
+# model_dir = "/models/piper"                # kokoro: "/models/kokoro"
+# voice_en = "en_US-lessac-medium"           # kokoro: defaults to af_heart
+# voice_fr = "fr_FR-upmc-medium"             # kokoro: defaults to ff_siwis
 # default_lang = "en"                         # "en" or "fr"
-# length_scale = 1.0                          # >1.0 = slower, <1.0 = faster
-# noise_scale = 0.667                         # Piper upstream default
-# noise_w = 0.8                               # Piper upstream default
+# length_scale = 1.0                          # >1.0 = slower, <1.0 = faster (Piper only; Kokoro v1 hardcodes speed = 1.0)
+# noise_scale = 0.667                         # Piper upstream default (unused by Kokoro)
+# noise_w = 0.8                               # Piper upstream default (unused by Kokoro)
 # max_input_chars = 2000                      # hard cap per /v1/audio/speech body
-# synth_concurrency = 1                       # max concurrent Piper-rs calls
+# synth_concurrency = 1                       # max concurrent engine calls
 # synth_max_queue = 0                         # 0 = unbounded queue
 # synth_queue_timeout_ms = 0                  # 0 = unbounded wait
 
