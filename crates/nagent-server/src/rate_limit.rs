@@ -334,23 +334,26 @@ mod tests {
 
     #[test]
     fn sweep_keeps_recent_buckets_and_drops_refilled_ones() {
-        // A huge per-minute budget makes the replenish interval tiny
-        // (10 µs/cell), so a bucket is fully refilled — and evictable —
-        // almost immediately.
-        let rl = RateLimiter::new(RateLimitPolicy::new(6_000_000));
-        assert!(rl.check(remote_v4()).is_ok());
-        assert_eq!(rl.inner.buckets.len(), 1);
-        // Just used: the sweep must not drop it.
-        rl.sweep_idle_buckets();
+        // 1 cell/s: the bucket cannot refill between `check` and
+        // `sweep` (a 10 µs/cell policy made this a scheduler race).
+        let recent = RateLimiter::new(RateLimitPolicy::new(60));
+        assert!(recent.check(remote_v4()).is_ok());
+        recent.sweep_idle_buckets();
         assert_eq!(
-            rl.inner.buckets.len(),
+            recent.inner.buckets.len(),
             1,
             "recently used bucket must survive the sweep"
         );
+
+        // 10 µs/cell: 5 ms idle is plenty for a full refill, so the
+        // sweep evicts the bucket.
+        let refilled = RateLimiter::new(RateLimitPolicy::new(6_000_000));
+        assert!(refilled.check(remote_v4()).is_ok());
+        assert_eq!(refilled.inner.buckets.len(), 1);
         std::thread::sleep(Duration::from_millis(5));
-        rl.sweep_idle_buckets();
+        refilled.sweep_idle_buckets();
         assert!(
-            rl.inner.buckets.is_empty(),
+            refilled.inner.buckets.is_empty(),
             "fully refilled idle buckets should be evicted"
         );
     }
