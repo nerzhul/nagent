@@ -20,6 +20,7 @@ const state = {
   personal: { rows: [], total: 0, offset: 0, controller: null },
   projects: { rows: [], total: 0, offset: 0, projectKey: "", kind: "", controller: null },
   projectsLoaded: false,
+  projectsListLoaded: false,
   detail: null,
   detailFamily: null,
   detailRevision: "",
@@ -78,8 +79,12 @@ function setTab(tab) {
   if (personalPanel) personalPanel.hidden = tab !== "personal";
   if (projectsPanel) projectsPanel.hidden = tab !== "projects";
   closeDetail();
-  if (tab === "projects" && !state.projectsLoaded) {
-    void loadProjects();
+  if (tab === "projects") {
+    if (!state.projectsLoaded) void loadProjects();
+    if (!state.projectsListLoaded) {
+      state.projectsListLoaded = true;
+      void loadFamily("projects", true);
+    }
   }
 }
 
@@ -537,6 +542,7 @@ function wireMemoryBrowser() {
   });
 }
 
+window.addEventListener("app-shell-mounted", wireMemoryBrowser);
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", wireMemoryBrowser);
 } else {
