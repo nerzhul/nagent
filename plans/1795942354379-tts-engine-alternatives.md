@@ -6,6 +6,13 @@
 > not carried into the consolidated plan: requirements, the full
 > candidate comparison table, and the risk analysis. The full original
 > is in the git history.
+>
+> **Update (2026-12-20)**: Kokoro-82M v1 server-side engine shipped in
+> commit `17d48f6` (opt-in `kokoro` cargo feature, espeak-ng G2P fast
+> path). Remaining work tracked in consolidated plan §3.3: misaki-rs
+> G2P swap, benchmark gate, v2 browser TTS, Android. The research
+> below (language support, footprint, browser/Android deployment
+> options) remains the reference for those follow-ups.
 
 ## Requirements
 

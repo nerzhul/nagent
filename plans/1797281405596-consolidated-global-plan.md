@@ -99,59 +99,45 @@ the daily loop.
 dev-harness value for this persona); keep **vision-first** (screenshot/
 diagram understanding is dev-relevant).
 
-### 3.3 Voice quality — TTS engine upgrade
+### 3.3 Voice quality — TTS engine (Kokoro v1 shipped; follow-ups remain)
 
-- **Default candidate: Kokoro-82M** (Apache-2.0 code + weights, 82M
-  params, CPU-feasible ~330 MB ONNX fp32 / ~86 MB q8 int8). **Supply-chain
-  rule: pin the exact HF revision + verify SHA-256** (upstream HF account
-  was compromised; prefer the `onnx-community/` mirror).
-- **Language support** (8 languages, 54 voices): English US (20 voices,
-  quality A–B+), English UK (8), Japanese (5), Mandarin Chinese (8),
-  Spanish (3), **French (1 voice only: `ff_siwis`, graded B/B−)**,
-  Hindi (4), Italian (~2), Brazilian Portuguese (~3). French is the
-  weak spot — single voice, lower grade than top English voices.
-- **Multi-platform G2P strategy**: `misaki-rs` (pure Rust port of
-  misaki[fr]/misaki[en], Apache-2.0) is the **single G2P codebase**
-  compiled for three targets — server (native), browser (WASM via
-  `wasm-bindgen`), Android (NDK `.so`). One port, three platforms,
-  no GPL dependency (espeak-ng is GPLv3, avoided). Alternatives
-  evaluated and rejected for v1: MisakiSharpJS (C#→WASM, heavy
-  toolchain, French support unverified —
-  `github.com/thuongvovan/MisakiSharpJS`), ephone/eSpeak-NG WASM
-  (GPLv3 license), Google LiteRT-LM FrenchG2p (C++ rule-based,
-  possible v2 fallback).
-- **Deployment tiers**:
-  - **v1 (server-side)**: `crates/nagent-tts/src/kokoro.rs` behind
-    a `kokoro` feature implementing `Synthesizer`; `ort` (already
-    in dep tree via `piper-rs`) + `misaki-rs`; `TtsSection` gains
-    `engine` enum (`piper | kokoro | sidecar`) + `sidecar_url`;
-    `tts_routes.rs` dispatch; `scripts/download-kokoro-voices.sh`
-    (pinned revision + sha256); unit + integration tests.
-  - **v2 (browser, flagged)**: Kokoro ONNX via ONNX Runtime Web
-    (WebGPU + WASM fallback) + `misaki-rs` compiled to WASM.
-    Eliminates `nagent-voice-service` for TTS — zero server load,
-    zero network latency for audio. Model cached in IndexedDB
-    (~86 MB q8). Requires COOP/COEP headers for multi-thread WASM.
-    Blocked on: `misaki-rs` WASM target + French G2P parity.
-  - **Android (future, keep in mind)**: `misaki-rs` compiled as
-    NDK `.so` + Kokoro ONNX via `onnxruntime-android` (prebuilt
-    AAR exists: `ffmpegkit-maintained/kokoro-android`). Same G2P
-    codebase as server/browser — no fragmentation.
-- **Alternatives**: Supertonic 3 (best CPU speed, but archived +
-  OpenRAIL-M weights — opt-in, flagged); MOSS-TTS-Nano (Apache-2.0,
-  CPU realtime); Qwen3-TTS 0.6B/1.7B (GPU path, 3-s cloning + voice
-  design, streaming — via the voice-service sidecar); **Piper stays
-  the legacy fallback** (`engine = "piper"`). Excluded (NC weights):
-  OmniVoice, XTTS v2, F5-TTS, Fish Speech, Higgs Audio; IndexTTS has
-  no French.
-- **Benchmark gate before flipping the default**: fixed EN+FR set
-  (~20 sentences each), assert Kokoro FR MOS ≥ Piper FR + 0.5 and CPU
-  RTF ≥ 5x on the reference machine. Fallback: `engine = "piper"`
-  stays selectable per deployment.
-- Annex with full candidate comparison:
+**Shipped** (commit `17d48f6`): Kokoro-82M behind the opt-in `kokoro`
+cargo feature — `crates/nagent-tts/src/kokoro.rs` implementing
+`Synthesizer`, `ort` + espeak-ng G2P fast path, `engine = "piper |
+kokoro"` in `TtsSection`, `scripts/download-kokoro-voices.sh` (pinned
+HF revision + SHA-256), `scripts/benchmark-tts.sh`, `docs/tts.md`.
+Piper stays the default engine.
+
+**Remaining work**:
+
+- **misaki-rs G2P swap** (M–L): replace the espeak-ng fast path with a
+  pure Rust port of misaki[fr]/misaki[en] (Apache-2.0). espeak-ng is
+  the fallback path of misaki upstream, not its primary — French
+  quality is expected to trail. The misaki-rs port is also the single
+  G2P codebase for the browser (WASM) and Android (NDK) targets.
+  Alternatives evaluated and rejected: MisakiSharpJS (C#→WASM, heavy
+  toolchain, French support unverified), ephone/eSpeak-NG WASM
+  (GPLv3 license), Google LiteRT-LM FrenchG2p (C++ rule-based).
+- **Benchmark gate** (S): run `scripts/benchmark-tts.sh` + the
+  documented MOS listening procedure (docs/tts.md). Gate: Kokoro FR MOS
+  ≥ Piper FR + 0.5 AND CPU RTF ≥ 5x on the reference machine. Only
+  then consider flipping the default engine (§7-7).
+- **v2 browser TTS** (M–L, flagged): Kokoro ONNX via ONNX Runtime Web
+  (WebGPU + WASM fallback) + misaki-rs compiled to WASM. Eliminates
+  `nagent-voice-service` for TTS — zero server load, zero network
+  latency. Model cached in IndexedDB (~86 MB q8). Requires COOP/COEP
+  headers for multi-thread WASM. Blocked on: misaki-rs WASM target +
+  French G2P parity (§7-8).
+- **Android** (future, keep in mind): misaki-rs compiled as NDK `.so`
+  + Kokoro ONNX via `onnxruntime-android` (prebuilt AAR exists:
+  `ffmpegkit-maintained/kokoro-android`). Same G2P codebase as
+  server/browser — no fragmentation.
+- **GPU execution providers** (S, opt-in): `ort` supports CUDA,
+  TensorRT, DirectML, CoreML, ROCm via cargo feature flags. CPU-only
+  in v1; GPU features can be added as opt-in cargo features
+  (`kokoro-cuda`, etc.) without changing the `Synthesizer` API.
+- Annex with full candidate comparison and research record:
   `plans/1795942354379-tts-engine-alternatives.md`.
-- Implementation plan:
-  `plans/1797500000003-implementation-kokoro-tts.md`.
 
 ### 3.4 Surface breadth
 
@@ -183,12 +169,6 @@ diagram understanding is dev-relevant).
   cascade with health checks + failover respecting the tiers. Detailed
   plan: `plans/1797412478194-privacy-tiers-provider-cascade.md`
   (§7-11 recommendation: default `Open` in v1).
-- **X13 — outbound webhooks** (M, new): publish events (run finished,
-  PR created, approval pending) to operator-configured URLs. Enables
-  integration with external tools (Slack, Discord, ntfy, …). Reuses
-  the egress client with per-host allowlists; HMAC signature optional
-  per target. Implementation plan:
-  `plans/1797500000002-implementation-x13-outbound-webhooks.md`.
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -227,17 +207,16 @@ observability first, consumer breadth last. P0 = start now.
 | 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
 | 2 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
 | 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
-| 4 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem. Impl: `plans/1797500000002-implementation-x13-outbound-webhooks.md` |
-| 5 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning. Impl: `plans/1797500000003-implementation-kokoro-tts.md` |
-| 6 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
-| 7 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 8 | **HL8 post-merge watcher + HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Post-merge signal; parallel hypotheses; per-ecosystem defaults |
-| 9 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
-| 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 11 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 12 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 13 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 14 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
+| 4 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Replace espeak fast path with quality G2P; run MOS+RTF gate before any default flip |
+| 5 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
+| 6 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 7 | **HL8 post-merge watcher + HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Post-merge signal; parallel hypotheses; per-ecosystem defaults |
+| 8 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
+| 9 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 10 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 11 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 12 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 13 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).
@@ -301,7 +280,7 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 6. Cross-session message search as follow-up (BM25 over
    `chat_messages`)? Auto-archive policy?
 7. Kokoro: flip the engine default after the MOS gate passes?
-   Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
+   (Benchmark scripts shipped in `17d48f6`; gate not yet run.)
 8. Browser TTS (v2, §3.3): invest in `misaki-rs` WASM target to
    eliminate `nagent-voice-service` for TTS, or keep server-side
    only? Blocked on French G2P parity in WASM.
@@ -313,5 +292,3 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 11. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
 12. A "quiet hours" window where only urgent reminders fire?
-13. X13 outbound webhooks: HMAC signature mandatory or optional per
-    target? Retry policy on delivery failure?
