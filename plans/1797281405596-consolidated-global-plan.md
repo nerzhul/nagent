@@ -23,7 +23,7 @@ multi-operator orchestration consoles.
 - **§1** backend layer (any LLM, Strata first-class) — the foundation.
 - **§2** pillar A — dev harness.
 - **§3** pillar B — everyday assistant.
-- **§4** engineering enablement (seams, frontend TS, config, big bets).
+- **§4** engineering enablement (frontend TS, big bets).
 - **§5** the single ranked backlog — the operative order.
 - **§6** invariants (never regress).
 - **§7** open decisions for the operator.
@@ -41,8 +41,9 @@ Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 
 Goal: an AI (nagent's own agents or any external agent via the API)
 drives development on the **user's** projects end-to-end: task in →
-isolated run → patch + machine-checked results → draft PR → human
-review → merge. Repo-internal DX stays out of scope.
+isolated run → patch + machine-checked results → draft PR → agent
+pre-review (HL12) → human review → merge. Repo-internal DX stays out
+of scope.
 
 ### 2.1 Context features
 
@@ -70,6 +71,22 @@ topology).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`) on the first run of a sandbox.
+- **HL12 — pre-merge PR review** (M). On draft-PR creation or on
+  demand, the agent re-reads the run's diff against the base branch
+  and drafts review comments on the PR — the pre-merge complement of
+  HL8 (which watches what happens after merge). Comments go through
+  the existing human-gated GitHub write path (same gate as
+  `github_create_pr`); the agent never approves, merges or pushes
+  (invariants §6).
+- **HL13 — ask-your-metrics copilot** (M–L). Natural-language
+  questions over the operator's own observability stack: the agent
+  translates to PromQL/LogQL and queries **Prometheus /
+  VictoriaMetrics** through the egress-allowlisted fetch path, then
+  correlates answers with deploys (GitHub). Requires **mTLS
+  client-certificate support**: client cert/key stored in the
+  credentials vault and presented per host, CA pinned in config —
+  homelab metrics endpoints are frequently mTLS-protected. Open
+  decision §7-13.
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -87,7 +104,17 @@ the daily loop.
 
 ### 3.1 Chat UX depth
 
-- Housekeeping: settings search; CalDAV/email/X dashboards.
+- Housekeeping: settings search; a UI surface for the shipped
+  `x_timeline` agent (CalDAV / email agents and the integrations
+  drawer are already shipped).
+- **Settings breadcrumbs / deep-links** (S–M): make the URL hash the
+  single source of truth for navigation state — mode, settings
+  section, and sub-tab (e.g. `#/settings/memory/projects`) — restored
+  on reload and shareable. Today `boot()` applies the localStorage
+  values *after* the router dispatches the hash route, so a reload
+  (or a shared `#/settings/audit` link) lands on the stored section
+  instead of the URL's; sub-tabs (memory personal/projects, audit
+  tabs) live only in component state and are lost on reload.
 
 ### 3.2 Integrations breadth
 
@@ -136,8 +163,6 @@ Piper stays the default engine.
   TensorRT, DirectML, CoreML, ROCm via cargo feature flags. CPU-only
   in v1; GPU features can be added as opt-in cargo features
   (`kokoro-cuda`, etc.) without changing the `Synthesizer` API.
-- Annex with full candidate comparison and research record:
-  `plans/1795942354379-tts-engine-alternatives.md`.
 
 ### 3.4 Surface breadth
 
@@ -158,11 +183,6 @@ Piper stays the default engine.
   deferred.
 - **X11 — user profile** (S–M): an editable persona (language,
   verbosity, style, working hours) injected into the system prompt.
-- **X12 — unified audit center** (M): a read-only UI over
-  `auth_events`, `tool_permissions`, runs, approvals and
-  `webhook_events` — "why did the agent do that", per autonomous
-  action. Observability only (AGENTS.md §9). Implementation plan:
-  `plans/1797500000005-implementation-x12-audit-center.md`.
 - **B6 — privacy tiers + provider routing** (M–L): every agent
   declares `data_class = public | personal | sensitive`; with
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
@@ -186,39 +206,33 @@ Narrowed scope: **phase 0 (CI gate: `ui:check` + freshness) + phase 3
 files stays not-worth-it. Annex with full detail:
 `plans/1796633920624-frontend-vue-typescript.md`.
 
-### 4.2 Maintainability bundle
-
-- **Descriptor policy stage 2** (S–M): `requires_confirmation`
-  descriptor-driven (declarative baseline on the descriptor; the
-  argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
-  pickers — keep their trait refinement on top). Implementation plan:
-  `plans/1797500000004-implementation-descriptor-policy-stage2.md`.
-
-### 4.3 Big bets (quarter-scale, deferred)
+### 4.2 Big bets (quarter-scale, deferred)
 
 Trust-zone split (agent-runner binary); binary-size program (the
 `rust-embed` vendor JS + voice deps); sqlx compile-time macros.
 
 ## 5. Ranked backlog (the single operative list)
 
-Ordered for the operator persona: machine-checked quality gates and
-observability first, consumer breadth last. P0 = start now.
+Ordered for the operator persona: factory-loop signal and trust
+first, consumer breadth last. P0 = start now.
 
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
-| 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability. Impl: `plans/1797500000005-implementation-x12-audit-center.md` |
-| 2 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
-| 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win. Impl: `plans/1797500000004-implementation-descriptor-policy-stage2.md` |
-| 4 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Replace espeak fast path with quality G2P; run MOS+RTF gate before any default flip |
-| 5 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
+| 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
+| 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
+| 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8 |
+| 4 | **Settings breadcrumbs / deep-links** | §3.1 | S–M | Quick win: hash becomes the source of truth — reload and shared links restore the right settings section + sub-tab |
+| 5 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL/LogQL over the operator's own stack; mTLS client certs via the credentials vault |
 | 6 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 7 | **HL8 post-merge watcher + HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Post-merge signal; parallel hypotheses; per-ecosystem defaults |
-| 8 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
-| 9 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 10 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 11 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 7 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 9 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 11 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
 | 12 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 13 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
+| 13 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 14 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 15 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).
@@ -294,3 +308,6 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 11. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
 12. A "quiet hours" window where only urgent reminders fire?
+13. Metrics mTLS (HL13): client cert/key in the per-user credentials
+    vault (recommended — per-user rotation, same redaction rules) vs
+    operator config file?
