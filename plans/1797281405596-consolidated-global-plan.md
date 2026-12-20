@@ -78,19 +78,17 @@ topology).
   the existing human-gated GitHub write path (same gate as
   `github_create_pr`); the agent never approves, merges or pushes
   (invariants §6).
-- **HL13 — ask-your-metrics copilot** (M–L). Natural-language
-  questions over each user's OWN observability stack: endpoints are
-  per-user config (Settings → Integrations, same pattern as GitHub
-  accounts / per-user MCP servers), never operator config. The agent
-  translates to PromQL/LogQL and queries **Prometheus /
-  VictoriaMetrics** through the egress-allowlisted fetch path
-  (operator keep only the egress policy: allowlist, fail-closed like
-  MCP), then correlates answers with deploys (GitHub). Requires
-  **mTLS client-certificate support**: client cert/key stored
+- **HL13 — ask-your-metrics copilot** — **SHIPPED**: natural-language
+  questions over each user's OWN observability stack. The
+  `query_metrics` agent translates to PromQL and issues read-only
+  GETs against per-user-configured Prometheus / VictoriaMetrics
+  endpoints (Settings → Integrations → Metrics; vault-blob pattern
+  like GitHub accounts). mTLS client certificates are stored
   AES-256-GCM encrypted in the per-user credentials vault and
-  presented per endpoint — homelab metrics endpoints are frequently
-  mTLS-protected. Decision §7-13 resolved: per-user vault. Plan:
-  `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md`.
+  presented per endpoint. The operator config (`[agents.metrics]`)
+  keeps egress policy only (allowlist, fail-closed like MCP).
+  LogQL/Loki and deploy correlation remain follow-ups. Decision
+  §7-13: per-user vault. See `docs/integrations/metrics.md`.
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -222,17 +220,16 @@ first, consumer breadth last. P0 = start now.
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
 | 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
 | 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8. Plan: `plans/1797801256362-implementation-hl12-pre-merge-pr-review.md` |
-| 4 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL over each user's OWN endpoints (per-user vault config, Settings → Integrations); operator keeps egress policy only; mTLS client certs in the per-user vault. Plan: `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md` |
-| 5 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 6 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 7 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 8 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 9 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 10 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 11 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 12 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
-| 13 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 14 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
+| 4 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 5 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 6 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 7 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 8 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 9 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 10 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 11 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 12 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 13 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).

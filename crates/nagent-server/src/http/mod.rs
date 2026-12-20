@@ -297,6 +297,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::github_accounts::build_github_accounts_router,
             state
         );
+        // named metrics endpoints CRUD (HL13) — the
+        // `metrics.endpoints` vault blob (mTLS PEM material) is
+        // managed only through these endpoints, never echoed back
+        // (AGENTS.md §6).
+        feature_gated_router!(
+            "metrics-agent",
+            metrics_endpoints_routes,
+            crate::credentials::metrics_endpoints::build_metrics_endpoints_router,
+            state
+        );
         // the Shortcut setup-only probe endpoint
         // is mounted the same way as the GitHub probe —
         // feature-gated on `shortcut-api`, empty router otherwise.
@@ -346,6 +356,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(github_probe_repo_routes)
             .merge(github_api_routes)
             .merge(github_accounts_routes)
+            .merge(metrics_endpoints_routes)
             .merge(shortcut_probe_routes)
             .merge(shortcut_probe_teams_routes)
             .merge(shortcut_probe_workflows_routes)

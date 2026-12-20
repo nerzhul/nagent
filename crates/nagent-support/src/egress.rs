@@ -129,6 +129,13 @@ pub enum EgressError {
     /// The URL parser rejected the input.
     #[error("url parse: {0}")]
     UrlParse(String),
+
+    /// The per-client TLS material (custom CA / mTLS identity) could
+    /// not be parsed or installed. The message names the failing
+    /// field only — the PEM material itself is never included
+    /// (AGENTS.md §6).
+    #[error("invalid TLS material: {0}")]
+    TlsMaterial(String),
 }
 
 impl EgressError {
@@ -380,6 +387,50 @@ impl EgressConfig {
     }
 }
 
+/// Per-client TLS material for [`EgressClient::new_with_tls`]: a
+/// custom root CA and/or an mTLS client identity, all as PEM bytes
+/// supplied by the CALLER (the metrics agent reads them from the
+/// per-user vault). This module never reads a vault, never logs the
+/// material, and [`EgressClient`]'s `Debug` keeps printing
+/// `<reqwest::Client>`.
+#[derive(Default, Clone)]
+pub struct EgressTlsMaterial {
+    /// Custom CA certificate PEM pinning the endpoint's chain.
+    pub ca_cert_pem: Option<Vec<u8>>,
+    /// Client certificate PEM (the public half of the identity).
+    pub client_cert_pem: Option<Vec<u8>>,
+    /// Client private key PEM — the actual secret.
+    pub client_key_pem: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for EgressTlsMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EgressTlsMaterial")
+            .field(
+                "ca_cert_pem",
+                &self.ca_cert_pem.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "client_cert_pem",
+                &self.client_cert_pem.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "client_key_pem",
+                &self.client_key_pem.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+impl EgressTlsMaterial {
+    /// True when at least one PEM field carries bytes.
+    pub fn is_empty(&self) -> bool {
+        self.ca_cert_pem.is_none()
+            && self.client_cert_pem.is_none()
+            && self.client_key_pem.is_none()
+    }
+}
+
 /// The shared hardened HTTP client. Cheap to clone (the inner
 /// `reqwest::Client` is itself `Arc`-backed) so it can live in every
 /// agent's `AppState` clone.
@@ -423,6 +474,61 @@ impl EgressClient {
             http,
             circuit_breaker: shared_circuit_breaker(),
         }
+    }
+
+    /// Like [`Self::new`], with optional per-client TLS material: a
+    /// custom root CA and/or an mTLS client identity (cert + key
+    /// PEM). Additive — every existing caller keeps using
+    /// [`Self::new`]. Parse failures surface as
+    /// [`EgressError::TlsMaterial`] naming the failing field only;
+    /// the PEM bytes never enter the message (AGENTS.md §6).
+    pub fn new_with_tls(cfg: EgressConfig, tls: EgressTlsMaterial) -> Result<Self, EgressError> {
+        let cfg = Arc::new(cfg.finalize());
+        let timeout = Duration::from_millis(cfg.timeout_ms);
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .connect_timeout(timeout)
+            .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+            .user_agent(cfg.user_agent.clone());
+        if let Some(ca) = tls.ca_cert_pem.as_deref().filter(|b| !b.is_empty()) {
+            let cert = reqwest::Certificate::from_pem(ca)
+                .map_err(|_| EgressError::TlsMaterial("invalid CA certificate PEM".into()))?;
+            builder = builder.add_root_certificate(cert);
+        }
+        match (
+            tls.client_cert_pem.as_deref().filter(|b| !b.is_empty()),
+            tls.client_key_pem.as_deref().filter(|b| !b.is_empty()),
+        ) {
+            (Some(cert_pem), Some(key_pem)) => {
+                let mut pem = Vec::with_capacity(cert_pem.len() + key_pem.len() + 1);
+                pem.extend_from_slice(cert_pem);
+                pem.push(b'\n');
+                pem.extend_from_slice(key_pem);
+                let identity = reqwest::Identity::from_pem(&pem).map_err(|_| {
+                    EgressError::TlsMaterial("invalid client certificate/key PEM".into())
+                })?;
+                builder = builder.identity(identity);
+            }
+            (Some(_), None) => {
+                return Err(EgressError::TlsMaterial(
+                    "client certificate requires a client key".into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(EgressError::TlsMaterial(
+                    "client key requires a client certificate".into(),
+                ));
+            }
+            (None, None) => {}
+        }
+        let http = builder
+            .build()
+            .map_err(|_| EgressError::TlsMaterial("failed to build the TLS client".into()))?;
+        Ok(Self {
+            cfg,
+            http,
+            circuit_breaker: shared_circuit_breaker(),
+        })
     }
 
     /// Build a client that shares an existing `reqwest::Client` pool.
@@ -1491,5 +1597,121 @@ mod tests {
             matches!(err, EgressError::DisallowedAddress { .. }),
             "got {err:?}"
         );
+    }
+
+    // Throwaway self-signed material generated only for these tests
+    // (HL13 step 5); expires far in the future, never used on a real
+    // network.
+    const TEST_CA_PEM: &str = r#"-----BEGIN CERTIFICATE-----
+MIIC9DCCAdygAwIBAgIUJOW5Ah3FH7KuLXA5nZ0x1YfLRMgwDQYJKoZIhvcNAQEL
+BQAwGTEXMBUGA1UEAwwObmFnZW50LXRlc3QtY2EwIBcNMjYxMjIwMjE0MTIxWhgP
+MjEyNjExMjYyMTQxMjFaMBkxFzAVBgNVBAMMDm5hZ2VudC10ZXN0LWNhMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt0udqy7lYIqIi6g8hyvzkfs1PDQT
+UTx+8X6TRfuAEgIjkD2Z7/1r3VYO8loDoVmyfeCu7gy+s2eDEybKIO3dit8vXcAl
+ItPKjkF2CYYY5IDkBt2sw4r77hZTOxtkWw3SVHNgqhtcm+N/GgSL2F64UDV9bKtl
+We1mkL8s5hT18DwWjAraeD9sVipTfmIVDuGFE6n7DcS5K1RFAlIkhOHhHVs/8btT
+87mcGxdl3p9jmPGqVgqs0cEijktRi8+8aqqjQu+qXCstVtuocEnvKQntpWKxZlUT
+k4b1VxvXRnunZkvLXIcF5aA+1mCTVMySlpSfhg76QU3XManE02pjPx9dnwIDAQAB
+ozIwMDAdBgNVHQ4EFgQUFlgN6CL090asCtt69kc+/l0eKR4wDwYDVR0TAQH/BAUw
+AwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAdrBiJ4Ry3jBdsBqJnNXsS+MeedAc2JNg
+wu7mas0SrspIeZUtSFqHierNLrCW28I7TvwtKUu9XCsc07XNNarf7PCFmygPMPfR
+f0BUBNkMaNtlqIjcx9DPXfFySv6pcPIcT/YdhaXPVVWM7jCi9WUj3RItYm7S1wa3
+8aRQnRWsQReYHOXT2daFwrhgbct+5SPLRzyyYjuNs2SBhTCuKiJx68aqnUZemled
+Xuu2E/sxQmjbIchz4lBtznnZ+db8Kxz5v3HrRxLtfjMmEH//I61oaJe4yBYGUv8p
+85jfWowAlSs0oEU3Qsx4HJWwqlJXZNCRH4gKeHDsaisLvL/9RjBKug==
+-----END CERTIFICATE-----"#;
+
+    const TEST_CLIENT_CERT_PEM: &str = r#"-----BEGIN CERTIFICATE-----
+MIIDCDCCAfCgAwIBAgIUbfXzFJ9OakzJpr74jWCIrVl9AigwDQYJKoZIhvcNAQEL
+BQAwGTEXMBUGA1UEAwwObmFnZW50LXRlc3QtY2EwIBcNMjYxMjIwMjE0MTIxWhgP
+MjEyNjExMjYyMTQxMjFaMB0xGzAZBgNVBAMMEm5hZ2VudC10ZXN0LWNsaWVudDCC
+ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALxwFII39iUkvHkO3Oz5z6PB
+PmEOOO5x7iLZULXsPk2t9Rq39ZgZXWc1KZpWpnF2uLNQ4z99mTn6kQKkg8RIe/CB
+Gz8SpTIRaQKP74rRAp1Kbvi+wguVyCqnT3+1siELK2uOxoe9pd1BsB9TZZZ4F6Up
+UId0f5CP9Dkk6hBYTrwGrJdrMS54Ax1sTxcKLQH3vSwUl0j6Nc6XNaCVBJqvEWr0
+cyuSlriHBD7SRxjVUdbzaT2/Hm0KW1fBLxQtx+jMIyFabZ1rkoOSfIf/iMAt2YVY
+wnQwijl3fZ6q3hEYiUhESzmXC9QUb716SFZ+QEbgSn229a5tn3PcwS2E95+tb/UC
+AwEAAaNCMEAwHQYDVR0OBBYEFHVWrwnIMZkw/wpFfNUP3OmR+0pIMB8GA1UdIwQY
+MBaAFBZYDegi9PdGrArbevZHPv5dHikeMA0GCSqGSIb3DQEBCwUAA4IBAQBja6Ma
+jWgra33/yfZykUMh4ZnIuFncygMu+ycEU018DLOhndDYHNYqkNY41LXLAfEFb5qI
+qzwoh6eROaaM24Sr3Qq43D5VXulgZ8DAiu47WyvJyXVsRyicTfAyV3NsOccBlRZi
+EHoWZnKVhaJNA9d1Df+QxVG1RRFHShhRy4FFYBwB16xNQB5gsnS0aTvIeP8hYPNs
+CFVqn2Ynf5n3I4D6fxUZZUihvcuOHJChJEGlh24XD/6yu8EYqvJ76bzKr4WQFeiA
+tr4HUMzIfe7/Q+UnGXx17nhRNs5DVccS7pkXpP2ROOrpD3Y1Az5L8xxEB6l4A8fT
+2QlbGZIdIPCzkJfy
+-----END CERTIFICATE-----"#;
+
+    const TEST_CLIENT_KEY_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
+MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC8cBSCN/YlJLx5
+Dtzs+c+jwT5hDjjuce4i2VC17D5NrfUat/WYGV1nNSmaVqZxdrizUOM/fZk5+pEC
+pIPESHvwgRs/EqUyEWkCj++K0QKdSm74vsILlcgqp09/tbIhCytrjsaHvaXdQbAf
+U2WWeBelKVCHdH+Qj/Q5JOoQWE68BqyXazEueAMdbE8XCi0B970sFJdI+jXOlzWg
+lQSarxFq9HMrkpa4hwQ+0kcY1VHW82k9vx5tCltXwS8ULcfozCMhWm2da5KDknyH
+/4jALdmFWMJ0MIo5d32eqt4RGIlIREs5lwvUFG+9ekhWfkBG4Ep9tvWubZ9z3MEt
+hPefrW/1AgMBAAECggEAUHGCd9K/DD1CDmYHb0z31N72q8VADZ7qe8sM9xTaxhuY
+sqbMu/k8FAawc3hBRtfZYoeJ871BD+zFQf0MWVteOZ5MDOF/Tz/6dcMPjlHKzW4M
+sLjyqrJvCLJzMEBXQl770sdZPnJ6H9nef4kBKbqr0XCxNZpIqOSjbE+zcnXYatCt
+DfmlbEk5hQqTE3IwIh/K54gF38ZOI9LM1R0H37El42E9Hb6CVliiGOOiglN/iFNx
++FZg2kjTr51m12MHGIUslBcd9lhV1OzSRxVTVkdW5stXEEZf27exr02hdaMiCsV0
+VM1gB7s1ekiN886PdUW1aa8pcwOjf2pFUtpwuteWowKBgQDdaNPHKqTrCggOFVmP
+kCg9c04LSepCL4ej7oKFMiYHqDon+v/SnImcnQT+HAZdCtdgeZdDz6tkzrJ7HF+I
+SUYGkFyb94GeCoCxNDa/Pl8bNjCUZjBe2fGYt4W3n8xTMHenXJf+uRIY86M5K3D9
+M50Q2rRQG2LijMi6HQfrelY3uwKBgQDZ4JDXM1AVRyYfeIx4kP2VbFEsZGiMoUVp
+f+Ad41AIFf5TV71Yhu27JCdWfATnEH+V+D10s+ktXlkYODlt/vedTYZzC1+Ochmo
+MPwxmVFD0ZYe+DI/T4OmDy3RTU8fvpSNjX4ohewuDBUtiM8vP46nOHzL2R0K9BUy
+VtU2qg/EDwKBgQDCNqSl7Osy3N7J88JW4v3ZQV5xGoopOmYBz0KgMagYSWGSFmL2
+zKcNQNLTT6PpU4wvLRkZu309dO4sfWvzMUsCkPkbOpVxGwdd6U4onT5xsSwV0DmX
+yhdZfYoG0144jqg2n0sYfiC40GYZzNhU0kRxN1a5efxYe2PLlZGP5gTg5wKBgQCP
+QXOau9d1FiH/4VBjWdoSbHT2/lIr3UH5eyYOIM8XcfaWMAOEeLtJKB1hZQwILbXm
+EqG94Sl5NibYoOdJ5rJC0J2NeTXsQCOUjhjUN93R/LV7SXAoZozGHAbhLrbOxY2B
+gT4pQN0o7bLjDKhFhcGzO5X6ppfNAu4I+kUYuzrAiwKBgQCDleaYjoB4e5DL7Stu
+RxangSM6KQ1/e0jSkqtU+wm/ba7TYdPgPplXH753weVeuadaK6jDs/80mRhKSLXp
+HlqmqR+zjn884vl83LYsE20srob6L4fEv4grVufqmyTNjluVHSpjll/CVPQmCdc6
+h47UNy9y7/YcNtKJOTYbiNf7Fg==
+-----END PRIVATE KEY-----"#;
+
+    #[test]
+    fn tls_material_builds_with_valid_pem_and_never_leaks_it() {
+        let cfg = EgressConfig::new(5_000, true, vec![], 4096, "ua".to_string());
+        let tls = EgressTlsMaterial {
+            ca_cert_pem: Some(TEST_CA_PEM.as_bytes().to_vec()),
+            client_cert_pem: Some(TEST_CLIENT_CERT_PEM.as_bytes().to_vec()),
+            client_key_pem: Some(TEST_CLIENT_KEY_PEM.as_bytes().to_vec()),
+        };
+        let client =
+            EgressClient::new_with_tls(cfg, tls).expect("valid test TLS material must build");
+        let dbg = format!("{client:?}");
+        assert!(
+            dbg.contains("<reqwest::Client>") && !dbg.contains("PRIVATE KEY"),
+            "Debug must keep printing the opaque client marker, got {dbg}"
+        );
+    }
+
+    #[test]
+    fn tls_material_errors_never_contain_the_pem() {
+        let cfg = EgressConfig::new(5_000, true, vec![], 4096, "ua".to_string());
+        // The rustls backend wraps CA PEM bytes lazily and rejects
+        // them when the client is built, so the garbage carries a
+        // PEM section with invalid base64 inside — a deterministic
+        // build-time failure.
+        let garbage = EgressTlsMaterial {
+            ca_cert_pem: Some(
+                b"-----BEGIN CERTIFICATE-----\nZZZGARBAGEZZZ!!\n-----END CERTIFICATE-----".to_vec(),
+            ),
+            ..Default::default()
+        };
+        let err = EgressClient::new_with_tls(cfg.clone(), garbage).unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, EgressError::TlsMaterial(_)), "got {msg}");
+        assert!(
+            !msg.contains("ZZZGARBAGEZZZ"),
+            "the error must not echo the PEM material; got {msg}"
+        );
+        let cert_without_key = EgressTlsMaterial {
+            client_cert_pem: Some(TEST_CLIENT_CERT_PEM.as_bytes().to_vec()),
+            ..Default::default()
+        };
+        let err = EgressClient::new_with_tls(cfg, cert_without_key).unwrap_err();
+        assert!(matches!(err, EgressError::TlsMaterial(_)), "got {err:?}");
     }
 }

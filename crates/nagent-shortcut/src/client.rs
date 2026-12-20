@@ -439,6 +439,11 @@ fn map_egress_error(e: EgressError) -> ShortcutError {
              cooling down; retry shortly"
         )),
         EgressError::UrlParse(msg) => ShortcutError::InvalidArguments(format!("url parse: {msg}")),
+        // Unreachable for the Shortcut client (it never installs TLS
+        // material); the arm keeps the match exhaustive.
+        EgressError::TlsMaterial(msg) => {
+            ShortcutError::InvalidArguments(format!("tls material: {msg}"))
+        }
     }
 }
 

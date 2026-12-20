@@ -44,6 +44,10 @@ pub mod email_imap_service;
 pub mod email_smtp_service;
 #[cfg(feature = "github-agent")]
 pub mod github_service;
+#[cfg(feature = "metrics-agent")]
+pub mod metrics_endpoints;
+#[cfg(feature = "metrics-agent")]
+pub mod metrics_service;
 /// The high-confidence credential marker scan (AGENTS.md §6) shared
 /// by the project-memory agents and the server-side memory surfaces
 /// (PM2 digest writer, X5 browser detail/edit/export). Ungated on
@@ -72,9 +76,10 @@ pub use config::{
     DEV_LOOP_ALLOWED_COMMANDS, DateTimeAgentConfig, DictionaryAgentConfig, EmailAgentConfig,
     GithubAgentConfig, LONG_BUILD_MAX_OUTPUT_BYTES, LONG_BUILD_TIMEOUT_MS, LocalExecAgentConfig,
     LocalFsAgentConfig, McpAgentConfig, McpAuthKind, McpServerConfig, McpUserServer,
-    MemoryAgentConfig, ReadDocumentAgentConfig, SandboxAgentConfig, ShortcutAgentConfig,
-    SkillsAgentConfig, StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig,
-    WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
+    MemoryAgentConfig, MetricsAgentConfig, ReadDocumentAgentConfig, SandboxAgentConfig,
+    ShortcutAgentConfig, SkillsAgentConfig, StockAgentConfig, ToolSearchAgentConfig,
+    UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
+    XTimelineAgentConfig,
 };
 pub use tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 
@@ -86,8 +91,8 @@ pub use agents::read_document::ReadDocumentAgent;
 #[cfg(feature = "tool-search-agent")]
 pub use agents::tool_search::ToolSearchAgent;
 pub use egress::{
-    DEFAULT_MAX_BODY_BYTES, EgressClient, EgressConfig, EgressError, MAX_REDIRECTS, MIN_TIMEOUT_MS,
-    ValidateOk,
+    DEFAULT_MAX_BODY_BYTES, EgressClient, EgressConfig, EgressError, EgressTlsMaterial,
+    MAX_REDIRECTS, MIN_TIMEOUT_MS, ValidateOk,
 };
 pub use services::{
     ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, FieldSummary,

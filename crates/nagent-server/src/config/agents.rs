@@ -29,8 +29,9 @@ use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resol
 use nagent_agents::{
     ALLOWABLE_GIT_WRITE_VERBS, CalDavAgentConfig, DictionaryAgentConfig, EmailAgentConfig,
     GithubAgentConfig, LocalExecAgentConfig, LocalFsAgentConfig, McpAgentConfig, MemoryAgentConfig,
-    ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig, UnitConvertAgentConfig,
-    WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
+    MetricsAgentConfig, ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig,
+    UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
+    XTimelineAgentConfig,
 };
 
 /// Configuration for server-side chat agents.
@@ -128,6 +129,12 @@ pub struct AgentConfig {
     /// MCP servers. Always parsed; registration only happens when
     /// the `mcp-agent` cargo feature is on.
     pub mcp: McpAgentConfig,
+    /// Operator egress policy for the `query_metrics` agent (HL13).
+    /// Always parsed; registration only happens when the
+    /// `metrics-agent` cargo feature is on. Endpoint URLs and mTLS
+    /// material are per-user vault config — this section holds no
+    /// URL and no cert field by design.
+    pub metrics: MetricsAgentConfig,
     /// Dev-sandbox exec policy. Not parsed from
     /// `[agents]` — the top-level `[sandboxes]` section is not in
     /// scope of `from_env_with_toml` here, so `Config::from_env_with_toml`
@@ -156,6 +163,7 @@ impl Default for AgentConfig {
             local_fs: LocalFsAgentConfig::default(),
             local_exec: LocalExecAgentConfig::default(),
             mcp: McpAgentConfig::default(),
+            metrics: MetricsAgentConfig::default(),
             sandboxes: nagent_agents::SandboxAgentConfig::default(),
         }
     }
@@ -192,6 +200,7 @@ impl AgentConfig {
             local_fs: parse_local_fs(toml.local_fs.as_ref())?,
             local_exec: parse_local_exec(toml.local_exec.as_ref())?,
             mcp: parse_mcp(toml.mcp.as_ref())?,
+            metrics: parse_metrics(toml.metrics.as_ref())?,
             // Filled in by `Config::from_env_with_toml` after
             // `[sandboxes]` is resolved (the `[agents]` TOML section
             // does not see it).
@@ -1084,6 +1093,47 @@ pub fn parse_mcp(
             toml.max_servers_per_user,
             defaults.max_servers_per_user,
             "MCP_MAX_SERVERS_PER_USER",
+        )?,
+    })
+}
+
+/// Parse the `[agents.metrics]` section into [`MetricsAgentConfig`]
+/// (HL13). Egress policy ONLY — endpoint URLs and mTLS material are
+/// per-user vault config and deliberately have no field here.
+pub fn parse_metrics(
+    toml: Option<&crate::config::file::TomlMetricsConfig>,
+) -> Result<MetricsAgentConfig, ConfigError> {
+    let defaults = MetricsAgentConfig::default();
+    let toml = toml.cloned().unwrap_or_default();
+    Ok(MetricsAgentConfig {
+        allowlist: resolve_csv(
+            env_opt("METRICS_ALLOWLIST").as_deref(),
+            toml.allowlist,
+            Vec::new(),
+        ),
+        allow_public: resolve_primitive(
+            env_opt("METRICS_ALLOW_PUBLIC").as_deref(),
+            toml.allow_public,
+            defaults.allow_public,
+            "METRICS_ALLOW_PUBLIC",
+        )?,
+        max_endpoints: resolve_primitive(
+            env_opt("METRICS_MAX_ENDPOINTS").as_deref(),
+            toml.max_endpoints,
+            defaults.max_endpoints,
+            "METRICS_MAX_ENDPOINTS",
+        )?,
+        timeout_ms: resolve_primitive(
+            env_opt("METRICS_TIMEOUT_MS").as_deref(),
+            toml.timeout_ms,
+            defaults.timeout_ms,
+            "METRICS_TIMEOUT_MS",
+        )?,
+        max_response_bytes: resolve_primitive(
+            env_opt("METRICS_MAX_RESPONSE_BYTES").as_deref(),
+            toml.max_response_bytes,
+            defaults.max_response_bytes,
+            "METRICS_MAX_RESPONSE_BYTES",
         )?,
     })
 }

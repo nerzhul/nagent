@@ -45,6 +45,9 @@ pub mod github_probe;
 #[cfg(feature = "github-agent")]
 pub mod github_probe_repo;
 
+#[cfg(feature = "metrics-agent")]
+pub mod metrics_endpoints;
+
 #[cfg(feature = "shortcut-api")]
 pub mod shortcut_api;
 

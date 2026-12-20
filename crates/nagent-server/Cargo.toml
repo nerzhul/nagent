@@ -34,6 +34,13 @@ email-agent = ["nagent-agents/email-agent"]
 # `POST /api/integrations/github/probe` endpoint (plan
 # 1795597719368).
 github-agent = ["nagent-agents/github-agent"]
+# `query_metrics` chat tool (HL13 — ask-your-metrics) + the
+# per-user endpoint management routes
+# (`GET/POST/DELETE /api/integrations/metrics/endpoints`) and the
+# `metrics` vault service catalogue entry. Endpoints and mTLS
+# material are per-user vault config; `[agents.metrics]` keeps
+# operator egress policy only.
+metrics-agent = ["nagent-agents/metrics-agent"]
 # Pure-API side of the Shortcut integration: the `shortcut` vault
 # service catalogue entry, the setup probes
 # (`POST /api/integrations/shortcut/probe{,-teams,-workflows}`), the

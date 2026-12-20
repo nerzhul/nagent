@@ -591,6 +591,12 @@ pub struct TomlAgentConfig {
     /// is on.
     #[serde(default)]
     pub mcp: Option<TomlMcpConfig>,
+    /// Operator egress policy for the `query_metrics` agent (HL13).
+    /// Mirrors [`nagent_agents::MetricsAgentConfig`]. Parsed
+    /// unconditionally; registration only happens when the
+    /// `metrics-agent` cargo feature is on.
+    #[serde(default)]
+    pub metrics: Option<TomlMetricsConfig>,
 }
 
 /// `[agents.mcp]` — operator-level remote MCP servers + the global
@@ -627,6 +633,34 @@ pub struct TomlMcpConfig {
     /// Max MCP servers one user may register. Env
     /// `MCP_MAX_SERVERS_PER_USER`.
     pub max_servers_per_user: Option<usize>,
+}
+
+/// `[agents.metrics]` — operator egress policy for the
+/// `query_metrics` agent (HL13). Mirrors
+/// [`nagent_agents::MetricsAgentConfig`]. Endpoint URLs and mTLS
+/// material are per-user vault config and deliberately have no
+/// field here — the operator keeps policy only (decision §7-13).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlMetricsConfig {
+    /// Operator-controlled hostname allowlist, unioned with each
+    /// endpoint's own `host_allowlist` at query time. Empty +
+    /// `allow_public = false` = per-user endpoints are refused
+    /// (fail-closed, same posture as `[agents.mcp]`). Env
+    /// `METRICS_ALLOWLIST` (comma-separated).
+    pub allowlist: Option<Vec<String>>,
+    /// Allow metrics endpoints that resolve to public IPs when
+    /// their host is not allowlisted. Env `METRICS_ALLOW_PUBLIC`.
+    pub allow_public: Option<bool>,
+    /// Per-user cap on the `metrics.endpoints` blob length. Env
+    /// `METRICS_MAX_ENDPOINTS`.
+    pub max_endpoints: Option<usize>,
+    /// Total request timeout per query, milliseconds. Env
+    /// `METRICS_TIMEOUT_MS`.
+    pub timeout_ms: Option<u64>,
+    /// Cap on one query response body, bytes. Env
+    /// `METRICS_MAX_RESPONSE_BYTES`.
+    pub max_response_bytes: Option<usize>,
 }
 
 /// One entry of `[agents.mcp].servers[]`.
@@ -2002,6 +2036,25 @@ fn merge_toml_agents(
             local_fs: merge_toml_local_fs(e.local_fs.as_ref(), l.local_fs.as_ref()),
             local_exec: merge_toml_local_exec(e.local_exec.as_ref(), l.local_exec.as_ref()),
             mcp: merge_toml_mcp(e.mcp.as_ref(), l.mcp.as_ref()),
+            metrics: merge_toml_metrics(e.metrics.as_ref(), l.metrics.as_ref()),
+        }),
+    }
+}
+
+fn merge_toml_metrics(
+    earlier: Option<&TomlMetricsConfig>,
+    later: Option<&TomlMetricsConfig>,
+) -> Option<TomlMetricsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlMetricsConfig {
+            allowlist: l.allowlist.clone().or_else(|| e.allowlist.clone()),
+            allow_public: l.allow_public.or(e.allow_public),
+            max_endpoints: l.max_endpoints.or(e.max_endpoints),
+            timeout_ms: l.timeout_ms.or(e.timeout_ms),
+            max_response_bytes: l.max_response_bytes.or(e.max_response_bytes),
         }),
     }
 }

@@ -446,6 +446,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `github_list_workflow_runs` | `github-agent` | `on_args` | `GET /repos/{owner}/{repo}/actions/runs` (or `/actions/workflows/{id}/runs`); filters `branch?`/`event?`/`status?` validated before any network call. Needs `actions:read`. Read-only. Confirm-on-read. Plan 1796022909851 gap G2. |
 | `github_get_job_log` | `github-agent` | `on_args` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` — 302 to a signed URL, followed by the shared reqwest pool; raw log capped at `max_body_bytes` with a `truncated` flag. Needs `actions:read`. Read-only. Confirm-on-read. Plan 1796022909851 gap G2. |
 | `mcp_<server>_<tool>` | `mcp-agent` | `hand-written` | One agent per tool exposed by a registered MCP server (operator-level via `[agents.mcp].servers[]`, or per-user via `mcp_servers` + `/v1/mcp/servers*`). Name is collision-proof against local tools. Streamable-HTTP transport over the hardened egress client (SSRF pre-flight + host allowlist); `tools/call` `isError` maps to `AgentError::AgentFailed`; output byte cap + per-call timeout. Confirmation is derived from the MCP tool annotations (`destructiveHint` / `openWorldHint` → `NeedsConfirmation` with no session override; `readOnlyHint` → `Allow`); output is always fenced as untrusted. Plan 1796030114001. See `docs/integrations/mcp.md`. |
+| `query_metrics` | `metrics-agent` | `on_args` | HL13 ask-your-metrics: translates the question to PromQL and issues read-only GETs (`/api/v1/query`, `/api/v1/query_range`, `/api/v1/label/__name__/values` for `list_metrics`) against the CALLER's own Prometheus / VictoriaMetrics endpoint. Endpoints and mTLS material are per-user vault config (service `metrics`, managed `endpoints` blob via the dedicated `…/metrics/endpoints` routes); the operator keeps egress policy only (`[agents.metrics]`), fail-closed like MCP. Response capped (`max_response_bytes`) and reduced to a top-N series summary. See `docs/integrations/metrics.md`. |
 
 All twenty-six `github_*` tools take an optional `account` string argument
 (plan 1795793328177): a named account, `"default"` (the
@@ -862,6 +863,26 @@ per-repo errors isolated in `repo_errors`), a named account, or
 `show_dashboard` checkbox is ticked (plans 1795686864347,
 1795793328177). See
 `docs/integrations/github.md`.
+
+When the `metrics-agent` cargo feature is on, the registry also
+contains the `metrics` `ServiceDef` (id `"metrics"`, three fields:
+`base_url` (Url, the default endpoint), `default_endpoint` (Text,
+the fallback endpoint name), and the out-of-band `managed_fields`
+`endpoints` (JSON array of named Prometheus / VictoriaMetrics
+endpoints `{name, base_url, host_allowlist, client_cert, client_key,
+ca_cert}`, capped by `[agents.metrics].max_endpoints`) — the blob
+holds mTLS key material, so it is `echo_on_edit = false` and
+managed exclusively through `GET/POST /api/integrations/metrics/endpoints`
+and `DELETE …/endpoints/:name` (audit kinds
+`metrics_endpoint_{add,update,delete,list}_<outcome>`, endpoint
+names only). Endpoints are PER-USER config (decision §7-13): the
+operator `[agents.metrics]` section carries egress policy only (no
+URL, no cert field). The `query_metrics` agent resolves the
+endpoint from the caller's vault, unions the operator allowlist
+with the endpoint's own `host_allowlist` (fail-closed, MCP-style),
+builds a per-endpoint egress client with the vault-sourced TLS
+material, and issues GETs only. See
+`docs/integrations/metrics.md`.
 
 The `shortcut` `ServiceDef` (id `"shortcut"`, eleven fields) is
 always in the catalogue when the `shortcut-api` cargo feature is on

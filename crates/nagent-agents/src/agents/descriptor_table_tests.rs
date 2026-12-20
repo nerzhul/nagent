@@ -85,6 +85,20 @@ fn github_descriptor_table_registers_review_pr() {
     );
 }
 
+/// HL13: `query_metrics` must be registered as an LLM tool — a
+/// natural-language question over the user's own metrics stack
+/// routes to it (PromQL translation + read-only execution).
+#[cfg(feature = "metrics-agent")]
+#[test]
+fn metrics_descriptor_table_registers_query_metrics() {
+    let registered: std::collections::HashSet<&str> =
+        AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
+    assert!(
+        registered.contains("query_metrics"),
+        "`query_metrics` must be registered as an LLM tool; got: {registered:?}"
+    );
+}
+
 #[test]
 fn every_descriptor_builds_an_agent_with_matching_id() {
     // End-to-end check: every descriptor in the table

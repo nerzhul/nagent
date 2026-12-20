@@ -729,6 +729,7 @@ pub fn build_registry(
         local_exec: cfg.local_exec.clone(),
         sandboxes: cfg.sandboxes.clone(),
         mcp: cfg.mcp.clone(),
+        metrics: cfg.metrics.clone(),
         // the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is

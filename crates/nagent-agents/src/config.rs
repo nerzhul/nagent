@@ -106,6 +106,42 @@ impl Default for McpAgentConfig {
     }
 }
 
+/// Operator policy for the `query_metrics` agent (HL13). Egress
+/// policy ONLY: endpoint URLs and mTLS material are per-user vault
+/// config (`metrics` service), never operator config — a URL or cert
+/// field added here would invert the per-user design (decision
+/// §7-13).
+#[derive(Debug, Clone)]
+pub struct MetricsAgentConfig {
+    /// Operator-controlled hostname allowlist. Unioned with each
+    /// endpoint's own `host_allowlist` at query time. Empty +
+    /// `allow_public = false` = per-user endpoints are refused
+    /// (fail-closed, same posture as `[agents.mcp]`).
+    pub allowlist: Vec<String>,
+    /// When `false` (default), metrics endpoints must not resolve
+    /// to public IPs unless their host is allowlisted.
+    pub allow_public: bool,
+    /// Per-user cap on the `metrics.endpoints` blob length (the
+    /// `max_accounts` analogue).
+    pub max_endpoints: usize,
+    /// Total request timeout per query, milliseconds.
+    pub timeout_ms: u64,
+    /// Cap on one query response body, bytes.
+    pub max_response_bytes: usize,
+}
+
+impl Default for MetricsAgentConfig {
+    fn default() -> Self {
+        Self {
+            allowlist: Vec::new(),
+            allow_public: false,
+            max_endpoints: 8,
+            timeout_ms: 30_000,
+            max_response_bytes: 512 * 1024,
+        }
+    }
+}
+
 /// Bag of every per-agent config. Plain data only — the server
 /// wraps it with its `from_env_with_toml` parser.
 #[derive(Debug, Clone, Default)]
@@ -135,4 +171,7 @@ pub struct AgentConfigs {
     /// MCP knobs. Parsed unconditionally; the
     /// `mcp-agent` cargo feature gates registration only.
     pub mcp: McpAgentConfig,
+    /// Metrics egress-policy knobs (HL13). Parsed unconditionally;
+    /// the `metrics-agent` cargo feature gates registration only.
+    pub metrics: MetricsAgentConfig,
 }

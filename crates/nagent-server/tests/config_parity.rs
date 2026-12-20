@@ -151,6 +151,13 @@ schema_cache_secs = 26
 max_output_bytes = 266666
 max_schema_bytes = 2666666
 max_servers_per_user = 26
+
+[agents.metrics]
+allowlist = ['toml-metrics.example']
+allow_public = true
+max_endpoints = 27
+timeout_ms = 27777
+max_response_bytes = 277777
 ";
 
 /// Every knob's env var, set to a distinctive value (numeric = TOML
@@ -246,6 +253,11 @@ const ENV_MATRIX: &[(&str, &str)] = &[
     ("MCP_MAX_OUTPUT_BYTES", "1266666"),
     ("MCP_MAX_SCHEMA_BYTES", "12666666"),
     ("MCP_MAX_SERVERS_PER_USER", "100026"),
+    ("METRICS_ALLOWLIST", "env-metrics.example"),
+    ("METRICS_ALLOW_PUBLIC", "false"),
+    ("METRICS_MAX_ENDPOINTS", "100027"),
+    ("METRICS_TIMEOUT_MS", "127777"),
+    ("METRICS_MAX_RESPONSE_BYTES", "1277777"),
 ];
 
 fn parse_fixture() -> TomlConfig {
@@ -508,6 +520,13 @@ const GOLDEN_DEFAULTS: &str = r#"{
         max_schema_bytes: 262144,
         max_servers_per_user: 16,
     },
+    metrics: {
+        allowlist: [],
+        allow_public: false,
+        max_endpoints: 8,
+        timeout_ms: 30000,
+        max_response_bytes: 524288,
+    },
     sandboxes: {
         sandbox_enabled: false,
         allowed_commands: [],
@@ -681,6 +700,15 @@ const GOLDEN_TOML: &str = r#"{
         max_schema_bytes: 2666666,
         max_servers_per_user: 26,
     },
+    metrics: {
+        allowlist: [
+            "toml-metrics.example",
+        ],
+        allow_public: true,
+        max_endpoints: 27,
+        timeout_ms: 27777,
+        max_response_bytes: 277777,
+    },
     sandboxes: {
         sandbox_enabled: false,
         allowed_commands: [],
@@ -853,6 +881,15 @@ const GOLDEN_ENV: &str = r#"{
         max_output_bytes: 1266666,
         max_schema_bytes: 12666666,
         max_servers_per_user: 100026,
+    },
+    metrics: {
+        allowlist: [
+            "env-metrics.example",
+        ],
+        allow_public: false,
+        max_endpoints: 100027,
+        timeout_ms: 127777,
+        max_response_bytes: 1277777,
     },
     sandboxes: {
         sandbox_enabled: false,

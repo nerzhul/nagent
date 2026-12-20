@@ -77,6 +77,7 @@ const PROBE_PATH_EMAIL_IMAP = "/api/integrations/email_imap/probe";
 const PROBE_PATH_EMAIL_SMTP = "/api/integrations/email_smtp/probe";
 const GITHUB_SERVICE_ID = "github";
 const PROBE_PATH_GITHUB = "/api/integrations/github/probe";
+const METRICS_SERVICE_ID = "metrics";
 const SHORTCUT_SERVICE_ID = "shortcut";
 const PROBE_PATH_SHORTCUT = "/api/integrations/shortcut/probe";
 
@@ -914,6 +915,7 @@ function attachGithubReposPickerButton(form) {
 const GITHUB_ACCOUNTS_PATH = "/api/integrations/github/accounts";
 const GITHUB_PROBE_ORGS_PATH = "/api/integrations/github/probe-orgs";
 const GITHUB_OWNERS_PATH = "/api/integrations/github/owners";
+const METRICS_ENDPOINTS_PATH = "/api/integrations/metrics/endpoints";
 
 async function fetchGithubOwnerOrgLogins(account) {
   const body = await githubAccountsApi(
@@ -1316,6 +1318,285 @@ function attachGithubAccountsSection(form, actions, _svc) {
   renderAccounts();
 }
 
+async function fetchMetricsEndpoints() {
+  return await api.request(METRICS_ENDPOINTS_PATH, { method: "GET" });
+}
+
+function attachMetricsEndpointsSection(form, actions, _svc) {
+  const defaultInput = form.querySelector('[data-key="default_endpoint"]');
+  const defaultSelect = document.createElement("select");
+  defaultSelect.name = "default_endpoint";
+  defaultSelect.dataset.key = "default_endpoint";
+  defaultSelect.autocomplete = "off";
+  if (defaultInput && defaultInput.closest(".chat-integration-field")) {
+    defaultInput.replaceWith(defaultSelect);
+    if (defaultInput.value) {
+      defaultSelect.dataset.saved = defaultInput.value;
+    }
+  } else {
+    form.appendChild(defaultSelect);
+  }
+  if (window.nagentCombo) window.nagentCombo.enhance(defaultSelect, { filter: true });
+
+  const section = document.createElement("div");
+  section.className = "chat-integration-field gh-accounts-section";
+  markInjected(section);
+  const heading = document.createElement("span");
+  heading.textContent = "Metrics endpoints";
+  section.appendChild(heading);
+  const hint = document.createElement("small");
+  hint.textContent =
+    "Named Prometheus / VictoriaMetrics endpoints queried read-only by the assistant. " +
+    "Certificates and keys are write-only and never displayed again.";
+  section.appendChild(hint);
+  const list = document.createElement("ul");
+  list.className = "gh-accounts-list";
+  section.appendChild(list);
+
+  const status = document.createElement("p");
+  status.className = "prs-status";
+  status.setAttribute("role", "status");
+  section.appendChild(status);
+
+  function setStatus(message, state) {
+    status.textContent = message || "";
+    status.dataset.state = state || "";
+  }
+
+  function pemField(label, placeholder) {
+    const wrap = document.createElement("label");
+    wrap.className = "gh-metrics-pem";
+    const span = document.createElement("span");
+    span.textContent = label;
+    const area = document.createElement("textarea");
+    area.rows = 3;
+    area.placeholder = placeholder;
+    area.autocomplete = "off";
+    area.spellcheck = false;
+    wrap.append(span, area);
+    return { wrap, area };
+  }
+
+  function parseAllowlist(raw) {
+    return raw.split(",").map((h) => h.trim()).filter(Boolean);
+  }
+
+  function renderDefaultSelect(data) {
+    const endpoints = (data && data.endpoints) || [];
+    const saved = defaultSelect.dataset.saved || "";
+    defaultSelect.replaceChildren();
+    const baseOption = document.createElement("option");
+    baseOption.value = "";
+    baseOption.textContent = "Default endpoint (base URL field)";
+    defaultSelect.appendChild(baseOption);
+    for (const ep of endpoints) {
+      const opt = document.createElement("option");
+      opt.value = ep.name;
+      opt.textContent = ep.name;
+      defaultSelect.appendChild(opt);
+    }
+    defaultSelect.value = endpoints.some((a) => a.name === saved) ? saved : "";
+    delete defaultSelect.dataset.saved;
+  }
+
+  async function renderEndpoints() {
+    try {
+      const data = await fetchMetricsEndpoints();
+      renderDefaultSelect(data);
+      const endpoints = (data && data.endpoints) || [];
+      list.replaceChildren();
+      for (const ep of endpoints) {
+        const li = document.createElement("li");
+        li.className = "gh-accounts-row";
+        const top = document.createElement("div");
+        top.className = "gh-accounts-row-top";
+        const label = document.createElement("span");
+        label.className = "gh-accounts-label";
+        const nameStrong = document.createElement("strong");
+        nameStrong.textContent = ep.name;
+        label.appendChild(nameStrong);
+        const urlCode = document.createElement("code");
+        urlCode.textContent = ` ${ep.base_url}`;
+        label.appendChild(urlCode);
+        for (const h of ep.host_allowlist || []) {
+          const badge = document.createElement("span");
+          badge.className = "gh-accounts-org-badge";
+          badge.textContent = h;
+          label.appendChild(badge);
+        }
+        const tlsParts = [];
+        if (ep.has_client_key) tlsParts.push("client key");
+        if (ep.has_client_cert) tlsParts.push("client cert");
+        if (ep.has_ca_cert) tlsParts.push("CA");
+        if (tlsParts.length) {
+          const tls = document.createElement("span");
+          tls.className = "gh-accounts-org-badge";
+          tls.textContent = `mTLS: ${tlsParts.join(", ")}`;
+          label.appendChild(tls);
+        }
+        top.appendChild(label);
+        li.appendChild(top);
+
+        const editor = document.createElement("div");
+        editor.className = "gh-org-picker";
+        editor.hidden = true;
+        const baseUrlEdit = document.createElement("input");
+        baseUrlEdit.type = "url";
+        baseUrlEdit.placeholder = "base URL";
+        baseUrlEdit.autocomplete = "off";
+        const allowlistEdit = document.createElement("input");
+        allowlistEdit.placeholder = "host allowlist (comma-separated)";
+        allowlistEdit.autocomplete = "off";
+        const certEdit = pemField("Client certificate PEM", "leave empty to keep the saved value");
+        const keyEdit = pemField("Client key PEM", "leave empty to keep the saved value");
+        const caEdit = pemField("CA certificate PEM", "leave empty to keep the saved value");
+        editor.append(baseUrlEdit, allowlistEdit, certEdit.wrap, keyEdit.wrap, caEdit.wrap);
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "ghost";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => {
+          editor.hidden = !editor.hidden;
+          editBtn.textContent = editor.hidden ? "Edit" : "Hide";
+          if (!editor.hidden) {
+            baseUrlEdit.value = ep.base_url || "";
+            allowlistEdit.value = (ep.host_allowlist || []).join(", ");
+          }
+        });
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "ghost";
+        saveBtn.textContent = "Save";
+        saveBtn.addEventListener("click", async () => {
+          saveBtn.disabled = true;
+          try {
+            const body = {
+              name: ep.name,
+              base_url: baseUrlEdit.value.trim(),
+              host_allowlist: parseAllowlist(allowlistEdit.value),
+            };
+            if (certEdit.area.value.trim()) body.client_cert = certEdit.area.value;
+            if (keyEdit.area.value.trim()) body.client_key = keyEdit.area.value;
+            if (caEdit.area.value.trim()) body.ca_cert = caEdit.area.value;
+            await api.request(METRICS_ENDPOINTS_PATH, { method: "POST", body });
+            certEdit.area.value = "";
+            keyEdit.area.value = "";
+            caEdit.area.value = "";
+            editor.hidden = true;
+            editBtn.textContent = "Edit";
+            setStatus(`Saved \`${ep.name}\`.`, "ok");
+            await renderEndpoints();
+          } catch (e) {
+            setStatus(e.message, "error");
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "danger";
+        removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", async () => {
+          if (!(await window.nagentConfirm(`Remove the metrics endpoint \`${ep.name}\`?`))) return;
+          removeBtn.disabled = true;
+          try {
+            await api.request(`${METRICS_ENDPOINTS_PATH}/${encodeURIComponent(ep.name)}`, {
+              method: "DELETE",
+            });
+            setStatus(`Removed \`${ep.name}\`.`, "ok");
+            await renderEndpoints();
+          } catch (e) {
+            setStatus(e.message, "error");
+            removeBtn.disabled = false;
+          }
+        });
+        const controls = document.createElement("div");
+        controls.className = "gh-accounts-row-controls";
+        controls.append(editBtn, saveBtn, removeBtn);
+        li.append(editor, controls);
+        list.appendChild(li);
+      }
+      if (!endpoints.length) {
+        const li = document.createElement("li");
+        li.textContent = "No endpoints yet.";
+        list.appendChild(li);
+      }
+    } catch (e) {
+      setStatus(e.message, "error");
+    }
+  }
+
+  const addRow = document.createElement("div");
+  addRow.className = "gh-accounts-add";
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.placeholder = "endpoint name (e.g. prod)";
+  nameInput.autocomplete = "off";
+  nameInput.pattern = "[a-z0-9][a-z0-9-_]{0,31}";
+  nameInput.title = "Lowercase letters, digits, dashes, underscores; max 32 chars; \"default\" is reserved";
+  const baseUrlInput = document.createElement("input");
+  baseUrlInput.type = "url";
+  baseUrlInput.placeholder = "https://victoria.example.com:8428";
+  baseUrlInput.autocomplete = "off";
+  const allowlistInput = document.createElement("input");
+  allowlistInput.type = "text";
+  allowlistInput.placeholder = "host allowlist (comma-separated, optional)";
+  allowlistInput.autocomplete = "off";
+  const certAdd = pemField("Client certificate PEM (optional)", "-----BEGIN CERTIFICATE-----");
+  const keyAdd = pemField("Client key PEM (optional)", "-----BEGIN PRIVATE KEY-----");
+  const caAdd = pemField("CA certificate PEM (optional)", "-----BEGIN CERTIFICATE-----");
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "ghost";
+  addBtn.textContent = "Add endpoint";
+  addRow.append(
+    nameInput,
+    baseUrlInput,
+    allowlistInput,
+    certAdd.wrap,
+    keyAdd.wrap,
+    caAdd.wrap,
+    addBtn,
+  );
+  section.appendChild(addRow);
+
+  addBtn.addEventListener("click", async () => {
+    const name = nameInput.value.trim();
+    const base_url = baseUrlInput.value.trim();
+    if (!name || !base_url) {
+      setStatus("Both an endpoint name and a base URL are required.", "error");
+      return;
+    }
+    addBtn.disabled = true;
+    try {
+      const body = {
+        name,
+        base_url,
+        host_allowlist: parseAllowlist(allowlistInput.value),
+      };
+      if (certAdd.area.value.trim()) body.client_cert = certAdd.area.value;
+      if (keyAdd.area.value.trim()) body.client_key = keyAdd.area.value;
+      if (caAdd.area.value.trim()) body.ca_cert = caAdd.area.value;
+      await api.request(METRICS_ENDPOINTS_PATH, { method: "POST", body });
+      nameInput.value = "";
+      baseUrlInput.value = "";
+      allowlistInput.value = "";
+      certAdd.area.value = "";
+      keyAdd.area.value = "";
+      caAdd.area.value = "";
+      setStatus(`Added \`${name}\`.`, "ok");
+      await renderEndpoints();
+    } catch (e) {
+      setStatus(e.message, "error");
+    } finally {
+      addBtn.disabled = false;
+    }
+  });
+
+  form.insertBefore(section, actions);
+  renderEndpoints();
+}
+
 async function probeShortcut(apiToken, username, accessToken) {
   return await api.post(
     PROBE_PATH_SHORTCUT,
@@ -1614,6 +1895,9 @@ async function openEditor(svc, opts = {}) {
     attachGithubTestButton(form, actions);
     attachGithubReposPickerButton(form);
     attachGithubAccountsSection(form, actions, svc);
+  }
+  if (svc.id === METRICS_SERVICE_ID) {
+    attachMetricsEndpointsSection(form, actions, svc);
   }
   if (svc.id === SHORTCUT_SERVICE_ID) {
     const probe = attachShortcutTestButton(form, actions);

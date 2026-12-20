@@ -2373,6 +2373,12 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     github::create_comment::CreateIssueCommentAgent::DESCRIPTOR_PR,
     #[cfg(feature = "github-agent")]
     github::create_pr::CreatePrAgent::DESCRIPTOR,
+    // `query_metrics` (HL13 — ask-your-metrics): read-only PromQL
+    // queries over the CALLER's own Prometheus / VictoriaMetrics
+    // endpoints (per-user vault config). Fail-closed egress policy
+    // mirrors the MCP agent; the agent issues GETs only.
+    #[cfg(feature = "metrics-agent")]
+    metrics::QueryMetricsAgent::DESCRIPTOR,
     // the read-only Shortcut tools plus
     // `shortcut_list_teams` / `shortcut_list_templates` (local
     // vault read) / `shortcut_create_story` (the first write
@@ -2521,6 +2527,12 @@ pub mod email;
 /// feature gates the whole family.
 #[cfg(feature = "github-agent")]
 pub mod github;
+
+/// `query_metrics` (HL13 — ask-your-metrics): read-only PromQL
+/// queries over the caller's own per-user-configured metrics
+/// endpoints.
+#[cfg(feature = "metrics-agent")]
+pub mod metrics;
 
 /// ten read-only `shortcut_*` tools over the
 /// Shortcut REST API v3 (per-user API token). One cargo feature

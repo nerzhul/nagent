@@ -70,6 +70,12 @@ tool-search-agent = []
 # Only `base64` is needed beyond the unconditional deps (the
 # contents endpoint returns base64-encoded file bodies).
 github-agent = ["dep:base64"]
+# `query_metrics` chat tool (HL13 — ask-your-metrics): NL→PromQL
+# read-only queries against the CALLER's own Prometheus /
+# VictoriaMetrics endpoints (per-user vault config). No extra deps:
+# the egress-hardened client rides `nagent-support`, the vault goes
+# through `UserContext::secret`.
+metrics-agent = []
 # `shortcut_*` read-write tools
 shortcut-agent = []
 # `local_list_files` / `local_read_file` — read-only local-FS
@@ -109,6 +115,7 @@ all-agents = [
     "skills-agent",
     "tool-search-agent",
     "github-agent",
+    "metrics-agent",
     "local-fs-agent",
     "local-write-agent",
     "local-exec-agent",

@@ -7795,6 +7795,18 @@ kbd {
 .gh-accounts-token {
   width: 14rem;
 }
+.gh-metrics-pem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+  font-size: 0.8rem;
+}
+.gh-metrics-pem textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+}
 .gh-accounts-add {
   display: flex;
   align-items: center;

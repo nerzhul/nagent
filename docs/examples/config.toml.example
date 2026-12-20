@@ -392,6 +392,24 @@
 # max_servers_per_user = 16         # per-user registration cap; env: MCP_MAX_SERVERS_PER_USER
 # Env-only alternative to `servers`: MCP_SERVERS='[{"name":"sandbox","url":"https://…","token_env":"…"}]'
 
+# `query_metrics` agent (HL13 — ask-your-metrics). Read-only PromQL
+# queries over EACH USER'S OWN Prometheus / VictoriaMetrics endpoints
+# (per-user vault config, Settings → Integrations → Metrics). This
+# section carries the operator egress POLICY only — endpoint URLs and
+# mTLS certificate material are per-user vault data and deliberately
+# have no field here. Every endpoint host is re-checked at query time
+# against the effective allowlist (the global `allowlist` below UNION
+# the endpoint's own `host_allowlist`) — fail-closed: empty `allowlist`
+# + `allow_public = false` refuses per-user endpoints. The agent issues
+# GETs only (`/api/v1/query`, `/api/v1/query_range`,
+# `/api/v1/label/__name__/values`). See `docs/integrations/metrics.md`.
+# [agents.metrics]
+# allowlist = []                    # operator host allowlist, unioned with per-endpoint ones; env: METRICS_ALLOWLIST
+# allow_public = false              # allow endpoints resolving to public IPs; env: METRICS_ALLOW_PUBLIC
+# max_endpoints = 8                 # per-user cap on the endpoints blob; env: METRICS_MAX_ENDPOINTS
+# timeout_ms = 30_000               # per-query timeout; env: METRICS_TIMEOUT_MS
+# max_response_bytes = 524_288      # cap on one query response body; env: METRICS_MAX_RESPONSE_BYTES
+
 # Per-user Shortcut OAuth ("Connect with Shortcut" button). Top-level
 # section (not under `[auth.*]`): it is a per-user integration, not a
 # nagent login backend — same posture as `[x_oauth]`. Register a

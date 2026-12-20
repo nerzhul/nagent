@@ -1065,6 +1065,11 @@ fn map_egress_error(e: EgressError) -> GithubError {
              cooling down; retry shortly"
         )),
         EgressError::UrlParse(msg) => GithubError::InvalidArguments(format!("url parse: {msg}")),
+        // Unreachable for the GitHub client (it never installs TLS
+        // material); the arm keeps the match exhaustive.
+        EgressError::TlsMaterial(msg) => {
+            GithubError::InvalidArguments(format!("tls material: {msg}"))
+        }
     }
 }
 

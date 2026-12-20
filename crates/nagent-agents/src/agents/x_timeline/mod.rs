@@ -664,6 +664,9 @@ fn map_egress_error(e: crate::egress::EgressError) -> AgentError {
              cooling down; retry shortly"
         )),
         UrlParse(msg) => AgentError::InvalidArguments(format!("url parse: {msg}")),
+        // Unreachable for the X agent (it never installs TLS
+        // material); the arm keeps the match exhaustive.
+        TlsMaterial(msg) => AgentError::InvalidArguments(format!("tls material: {msg}")),
     }
 }
 
