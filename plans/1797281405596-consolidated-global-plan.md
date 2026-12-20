@@ -71,13 +71,14 @@ topology).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`) on the first run of a sandbox.
-- **HL12 — pre-merge PR review** (M). On draft-PR creation or on
-  demand, the agent re-reads the run's diff against the base branch
-  and drafts review comments on the PR — the pre-merge complement of
-  HL8 (which watches what happens after merge). Comments go through
-  the existing human-gated GitHub write path (same gate as
-  `github_create_pr`); the agent never approves, merges or pushes
-  (invariants §6).
+- **HL12 — pre-merge PR review** — **SHIPPED**: on demand (the
+  shipped `pr-review` blueprint template), the agent re-reads a
+  draft PR's diff and drafts review comments — the pre-merge
+  complement of HL8 (which watches what happens after merge).
+  Comments go through the existing human-gated GitHub write path
+  (`github_add_pr_comment`, parked approval); the agent never
+  approves, merges or pushes. The automatic trigger on draft-PR
+  creation remains an optional follow-up (off by default).
 - **HL13 — ask-your-metrics copilot** — **SHIPPED**: natural-language
   questions over each user's OWN observability stack. The
   `query_metrics` agent translates to PromQL and issues read-only
@@ -219,17 +220,16 @@ first, consumer breadth last. P0 = start now.
 | --- | --- | --- | --- | --- |
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
 | 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
-| 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8. Plan: `plans/1797801256362-implementation-hl12-pre-merge-pr-review.md` |
-| 4 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 5 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 6 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 7 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 8 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 9 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 10 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 11 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
-| 12 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 13 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
+| 3 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 4 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 5 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 6 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 7 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 8 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 9 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 10 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 11 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 12 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).

@@ -34,18 +34,23 @@ pub struct ShippedTemplate {
 }
 
 const DAILY_BRIEF: &str = include_str!("templates/daily-brief.json");
+const PR_REVIEW: &str = include_str!("templates/pr-review.json");
 
 /// The shipped templates, in palette order. The embedded JSON is
 /// parse-validated by the unit tests; a malformed template is a
 /// build-time bug, surfaced there rather than panicking at request
 /// time.
 pub fn shipped_templates() -> Vec<ShippedTemplate> {
-    let v: Value = serde_json::from_str(DAILY_BRIEF).expect("shipped template is valid JSON");
-    vec![ShippedTemplate {
-        name: v["name"].as_str().expect("template has a name").to_string(),
-        description: v["description"].as_str().unwrap_or("").to_string(),
-        graph: v["graph"].clone(),
-    }]
+    let mut out = Vec::new();
+    for embedded in [DAILY_BRIEF, PR_REVIEW] {
+        let v: Value = serde_json::from_str(embedded).expect("shipped template is valid JSON");
+        out.push(ShippedTemplate {
+            name: v["name"].as_str().expect("template has a name").to_string(),
+            description: v["description"].as_str().unwrap_or("").to_string(),
+            graph: v["graph"].clone(),
+        });
+    }
+    out
 }
 
 /// Replace every [`MODEL_PLACEHOLDER`] occurrence in `graph` with
@@ -82,13 +87,82 @@ fn resolve_inner(value: &Value, default_model: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nagent_blueprints::model::{
+        Graph, NodeCategory, NodeDescriptor, PortType, core_descriptors,
+    };
+    use std::collections::BTreeMap;
+
+    fn template(name: &str) -> ShippedTemplate {
+        shipped_templates()
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("template {name} is not shipped"))
+    }
+
+    /// Mirrors the server's `tool.<agent>` descriptor derivation
+    /// (`derive_input_ports`): the untyped `input` channel plus one
+    /// typed port per schema property.
+    fn tool_descriptors() -> BTreeMap<String, NodeDescriptor> {
+        let mut map: BTreeMap<String, NodeDescriptor> = core_descriptors()
+            .into_iter()
+            .map(|d| (d.type_id.clone(), d))
+            .collect();
+        for (type_id, props) in [
+            (
+                "tool.github_review_pr",
+                vec![
+                    ("repo", "string"),
+                    ("number", "integer"),
+                    ("account", "string"),
+                ],
+            ),
+            (
+                "tool.github_add_pr_comment",
+                vec![
+                    ("repo", "string"),
+                    ("number", "integer"),
+                    ("body", "string"),
+                    ("account", "string"),
+                ],
+            ),
+        ] {
+            let input_port_types: Vec<(String, PortType)> = props
+                .iter()
+                .map(|(name, ty)| {
+                    (
+                        (*name).to_string(),
+                        if *ty == "integer" {
+                            PortType::Number
+                        } else {
+                            PortType::Text
+                        },
+                    )
+                })
+                .collect();
+            let mut input_ports = vec!["input".to_string()];
+            input_ports.extend(input_port_types.iter().map(|(n, _)| n.clone()));
+            map.insert(
+                type_id.to_string(),
+                NodeDescriptor {
+                    type_id: type_id.to_string(),
+                    category: NodeCategory::Tool,
+                    input_ports,
+                    input_port_types,
+                    output_ports: vec![],
+                    has_output: true,
+                    hint: "test descriptor".into(),
+                    schema: None,
+                },
+            );
+        }
+        map
+    }
 
     #[test]
     fn daily_brief_is_embedded_and_parses() {
         let templates = shipped_templates();
-        assert_eq!(templates.len(), 1);
-        let t = &templates[0];
-        assert_eq!(t.name, "daily-brief");
+        assert_eq!(templates.len(), 2);
+        let t = template("daily-brief");
         assert!(!t.description.is_empty());
         assert!(
             t.description.len() <= 512,
@@ -103,6 +177,42 @@ mod tests {
         assert!(types.contains(&"input.weather"));
         assert!(types.contains(&"llm.prompt"));
         assert!(types.contains(&"output.text"));
+    }
+
+    /// HL12: the pr-review template graph — repo + PR-number inputs,
+    /// the read-only review bundle agent, one LLM round, the
+    /// human-gated comment agent, and the terminal output. The graph
+    /// must validate against the descriptors the server derives for
+    /// the two tool agents (typed `number` port included).
+    #[test]
+    fn pr_review_template_is_embedded_and_validates() {
+        let t = template("pr-review");
+        assert!(!t.description.is_empty());
+        assert!(
+            t.description.len() <= 512,
+            "description fits MAX_DESCRIPTION_BYTES"
+        );
+        let nodes = t.graph["nodes"].as_array().unwrap();
+        let types: Vec<&str> = nodes.iter().map(|n| n["type"].as_str().unwrap()).collect();
+        assert!(types.contains(&"input.text"));
+        assert!(types.contains(&"tool.github_review_pr"));
+        assert!(types.contains(&"tool.github_add_pr_comment"));
+        assert!(types.contains(&"llm.prompt"));
+        assert!(types.contains(&"output.text"));
+        let draft = nodes.iter().find(|n| n["id"] == "draft").unwrap();
+        assert_eq!(
+            draft["config"]["model"],
+            Value::String(MODEL_PLACEHOLDER.into()),
+            "the LLM round carries the model placeholder like every shipped template"
+        );
+        let graph: Graph = serde_json::from_value(t.graph.clone()).unwrap();
+        let descriptors = tool_descriptors();
+        nagent_blueprints::validate::validate_graph(
+            &graph,
+            &descriptors,
+            &nagent_blueprints::validate::ValidationLimits::default(),
+        )
+        .expect("the pr-review template graph must validate");
     }
 
     #[test]

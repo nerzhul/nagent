@@ -133,7 +133,16 @@ fn target_port_type(desc: &NodeDescriptor, port: &str) -> PortType {
 /// `Json→Number|Bool` (a JSON payload is not statically provably a
 /// number or a boolean) never flow.
 pub fn edge_types_compatible(from: PortType, to: PortType) -> bool {
-    to == PortType::Json || to == PortType::Text || from == to
+    // Text into a Number port is allowed: text sources (`input.text`
+    // constants, task params) are parsed by the engine into a JSON
+    // number at the edge (`apply_edge_value`); an unparseable value
+    // stays a string and the central args validator rejects it with a
+    // clear type error instead of the run silently sending a
+    // stringified integer.
+    to == PortType::Json
+        || to == PortType::Text
+        || from == to
+        || (from == PortType::Text && to == PortType::Number)
 }
 
 /// Validate `graph` against the descriptor set. Returns the
@@ -491,7 +500,10 @@ mod tests {
     fn edge_type_compat_matrix_is_exhaustive() {
         use PortType::*;
         let all = [Text, Number, Bool, Json];
-        // Exact match, anything → Text (render sink), anything → Json.
+        // Exact match, anything → Text (render sink), anything → Json,
+        // and Text → Number (the engine parses text sources into JSON
+        // numbers at the edge; unparseable text fails the central args
+        // validator, not the graph).
         let allowed = [
             (Text, Text),
             (Number, Number),
@@ -504,6 +516,7 @@ mod tests {
             (Number, Json),
             (Bool, Json),
             (Json, Json),
+            (Text, Number),
         ];
         for from in all {
             for to in all {
@@ -581,30 +594,42 @@ mod tests {
     }
 
     #[test]
-    fn text_into_typed_port_is_rejected_with_node_id() {
+    fn text_into_number_port_is_parsed_at_the_edge() {
         let descs = typed_descriptors();
-        // The pain point the typed ports exist to prevent: a text
-        // source (including the legacy `out` channel) wired onto a
-        // Number arg port is rejected at save, never stringified.
-        let err = validate(&one_edge_graph("txt", "out", "dst", "number"), &descs).unwrap_err();
-        match err {
-            ValidationError::IncompatiblePortTypes {
-                ref node,
-                ref port,
-                ref from,
-                ref to,
-                ..
-            } => {
-                assert_eq!(node, "dst");
-                assert_eq!(port, "number");
-                assert_eq!(from, "text");
-                assert_eq!(to, "number");
-            }
-            other => panic!("expected IncompatiblePortTypes, got {other:?}"),
-        }
-        // Same for the legacy `out` channel of a typed source.
+        // HL12 plumbing: a text source (an `input.text` node / task
+        // param, or the legacy `out` channel) wired onto a Number arg
+        // port is accepted at save time — the engine parses the text
+        // into a JSON number at the edge (`apply_edge_value`); an
+        // unparseable value stays a string and the central args
+        // validator reports the type error at run time instead of the
+        // graph rejecting every text-sourced number.
+        assert!(validate(&one_edge_graph("txt", "out", "dst", "number"), &descs).is_ok());
+        assert!(validate(&one_edge_graph("src", "out", "dst", "number"), &descs).is_ok());
+        // Combinations that cannot be parsed back stay rejected: a
+        // Bool source onto a Number port.
+        let mut booler = descriptor("tool.booler", NodeCategory::Tool);
+        booler.output_ports = vec![PortSpec {
+            name: "flag".into(),
+            ty: PortType::Bool,
+        }];
+        let mut descs2 = typed_descriptors();
+        descs2.insert("tool.booler".to_string(), booler);
+        let graph = Graph {
+            version: crate::model::GRAPH_VERSION,
+            nodes: vec![
+                node("src", "tool.booler", json!({})),
+                node("dst", "tool.callee", json!({})),
+            ],
+            edges: vec![Edge {
+                id: "e1".into(),
+                from: "src".into(),
+                from_port: "flag".into(),
+                to: "dst".into(),
+                to_port: "number".into(),
+            }],
+        };
         assert!(matches!(
-            validate(&one_edge_graph("src", "out", "dst", "number"), &descs),
+            validate(&graph, &descs2),
             Err(ValidationError::IncompatiblePortTypes { .. })
         ));
     }
@@ -703,8 +728,12 @@ mod tests {
     #[test]
     fn declared_typed_port_is_valid_target_without_input_ports_entry() {
         // A port declared in `input_port_types` is a valid edge target
-        // even when absent from `input_ports` — and the type check
-        // still applies (no Llm/Tool any-port special case here).
+        // even when absent from `input_ports`. A text source onto the
+        // Number port is accepted too (HL12 plumbing: the engine
+        // parses text into JSON numbers at the edge; unparseable text
+        // fails the central args validator at run time — see
+        // `text_into_number_port_is_parsed_at_the_edge` for the
+        // still-rejected combinations).
         let mut widget = descriptor("input.widget", NodeCategory::Input);
         widget.has_output = false;
         widget.input_port_types = vec![("count".into(), PortType::Number)];
@@ -729,9 +758,6 @@ mod tests {
             }],
         };
         assert!(validate(&graph("tool.finder", "number"), &descs).is_ok());
-        assert!(matches!(
-            validate(&graph("input.text", "out"), &descs),
-            Err(ValidationError::IncompatiblePortTypes { .. })
-        ));
+        assert!(validate(&graph("input.text", "out"), &descs).is_ok());
     }
 }

@@ -592,9 +592,9 @@ async fn node_types_meta_lists_v1_plus_l2_types() {
 async fn shipped_templates_list_and_install_daily_brief() {
     let (h, _store, _user) = boot("bp_templates").await;
 
-    // List: the shipped daily-brief is present and its digest model
-    // placeholder is resolved to the instance default (`llama3.1` in
-    // the test config).
+    // List: both shipped templates are present (daily-brief first,
+    // palette order) and their LLM model placeholder is resolved to
+    // the instance default (`llama3.1` in the test config).
     let (status, body) = call(
         &h,
         "GET",
@@ -605,8 +605,9 @@ async fn shipped_templates_list_and_install_daily_brief() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let data = body["data"].as_array().expect("data array");
-    assert_eq!(data.len(), 1);
+    assert_eq!(data.len(), 2);
     assert_eq!(data[0]["name"], "daily-brief");
+    assert_eq!(data[1]["name"], "pr-review");
     let nodes = data[0]["graph"]["nodes"].as_array().expect("nodes");
     let digest = nodes
         .iter()
@@ -624,6 +625,28 @@ async fn shipped_templates_list_and_install_daily_brief() {
     ] {
         assert!(types.contains(&t), "graph must contain {t}");
     }
+    // HL12: the pr-review graph wires the review round with the
+    // existing node kinds — review bundle agent, one LLM round, the
+    // human-gated comment agent — and its model placeholder is
+    // resolved too.
+    let pr_nodes = data[1]["graph"]["nodes"].as_array().expect("nodes");
+    let pr_types: Vec<&str> = pr_nodes
+        .iter()
+        .map(|n| n["type"].as_str().unwrap())
+        .collect();
+    for t in [
+        "tool.github_review_pr",
+        "tool.github_add_pr_comment",
+        "llm.prompt",
+        "output.text",
+    ] {
+        assert!(pr_types.contains(&t), "pr-review must contain {t}");
+    }
+    let draft = pr_nodes
+        .iter()
+        .find(|n| n["id"] == "draft")
+        .expect("draft node");
+    assert_eq!(draft["config"]["model"], "llama3.1");
 
     // Install materializes the blueprint + task.
     let (status, body) = call(
@@ -1903,14 +1926,15 @@ async fn typed_edge_delivers_a_real_integer_to_the_callee() {
     assert!(raw.contains("event: run_finished"), "{raw}");
 }
 
+/// HL12 plumbing: a text source (`input.text` node / task param)
+/// wired onto a Number-typed arg port is parsed into a JSON integer
+/// at the edge — the callee receives `42` as a number, never the
+/// stringified "42" the central args validator would reject.
 #[tokio::test]
-async fn text_into_typed_port_is_rejected_at_save() {
+async fn text_into_typed_number_port_is_parsed_at_the_edge() {
     let (h, _store, _user) = boot_ex(
-        "bp_typed_neg",
-        Some((
-            typed_ports_registry(),
-            vec!["stub_typed_src".to_string(), "stub_typed_dst".to_string()],
-        )),
+        "bp_typed_text",
+        Some((typed_ports_registry(), vec!["stub_typed_dst".to_string()])),
     )
     .await;
     let graph = serde_json::json!({
@@ -1929,16 +1953,22 @@ async fn text_into_typed_port_is_rejected_at_save() {
         &h,
         "POST",
         "/api/blueprints",
-        Some(bp_body("typedneg", graph)),
+        Some(bp_body("typedtext", graph)),
         Some(&h.bearer),
     )
     .await;
-    // The stringified "42" wiring the typed ports exist to prevent:
-    // rejected at save with the offending node id, never coerced.
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let msg = body.to_string();
-    assert!(msg.contains("dst"), "{msg}");
-    assert!(msg.contains("number"), "{msg}");
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/typedtext/run",
+        Some(serde_json::json!({ "inputs": {} })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(raw.contains("\\\"echo\\\":{\\\"number\\\":42}"), "{raw}");
+    assert!(raw.contains("event: run_finished"), "{raw}");
 }
 
 fn auto_pr_registry() -> nagent_server::agents::AgentRegistry {
