@@ -160,6 +160,22 @@ impl Blueprints {
         }
     }
 
+    /// [`list_recent_runs`] plus an optional exact `status` filter
+    /// (`running` / `ok` / `failed`). Powers the X12 audit center's
+    /// runs view, which reuses the tasks-view projection but lets the
+    /// operator narrow by outcome.
+    pub async fn list_recent_runs_filtered(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        status: Option<&str>,
+    ) -> Result<Vec<RecentRunRow>, Error> {
+        match self {
+            Blueprints::Sqlite(s) => s.list_recent_runs_filtered(user_id, limit, status).await,
+            Blueprints::Postgres(p) => p.list_recent_runs_filtered(user_id, limit, status).await,
+        }
+    }
+
     pub async fn get_run(
         &self,
         user_id: Uuid,
@@ -316,6 +332,18 @@ impl ScopedBlueprints {
 
     pub async fn list_recent_runs(&self, limit: i64) -> Result<Vec<RecentRunRow>, Error> {
         self.inner.list_recent_runs(self.user_id, limit).await
+    }
+
+    /// [`ScopedBlueprints::list_recent_runs`] plus an optional exact
+    /// `status` filter (X12 audit center runs view).
+    pub async fn list_recent_runs_filtered(
+        &self,
+        limit: i64,
+        status: Option<&str>,
+    ) -> Result<Vec<RecentRunRow>, Error> {
+        self.inner
+            .list_recent_runs_filtered(self.user_id, limit, status)
+            .await
     }
 
     pub async fn get_run(
@@ -729,6 +757,31 @@ pub(crate) mod sqlite {
             rows.iter().map(row_to_recent_run_sqlite).collect()
         }
 
+        pub async fn list_recent_runs_filtered(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+            status: Option<&str>,
+        ) -> Result<Vec<RecentRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
+                 (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
+                  AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
+                 r.source, r.status, r.error, r.started_at, r.finished_at \
+                 FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
+                 WHERE r.user_id = ? \
+                   AND (? IS NULL OR r.status = ?) \
+                 ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
+            )
+            .bind(user_id.to_string())
+            .bind(status)
+            .bind(status)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_recent_run_sqlite).collect()
+        }
+
         pub async fn get_run(
             &self,
             user_id: Uuid,
@@ -1125,6 +1178,30 @@ pub(crate) mod postgres {
                  WHERE r.user_id = $1 ORDER BY r.started_at DESC, r.id DESC LIMIT $2",
             )
             .bind(user_id)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_recent_run_pg).collect()
+        }
+
+        pub async fn list_recent_runs_filtered(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+            status: Option<&str>,
+        ) -> Result<Vec<RecentRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
+                 (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
+                  AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
+                 r.source, r.status, r.error, r.started_at, r.finished_at \
+                 FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
+                 WHERE r.user_id = $1 \
+                   AND ($2::text IS NULL OR r.status = $2) \
+                 ORDER BY r.started_at DESC, r.id DESC LIMIT $3",
+            )
+            .bind(user_id)
+            .bind(status)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;

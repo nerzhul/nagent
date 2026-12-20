@@ -70,7 +70,7 @@ crate::agents::agent_descriptor!(
     DeleteEventAgent,
     "caldav_delete_event",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(DeleteEventAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnWrite, |cfgs, _pool| { Ok(Box::new(DeleteEventAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -101,20 +101,7 @@ impl Agent for DeleteEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate. Deletion is
-        // the most destructive CalDAV verb — the inline approval
-        // card fires on every call; only the session override
-        // skips it.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` is a destructive write tool that permanently deletes a VEVENT from \
-                 the user's CalDAV calendar. The user must explicitly confirm the deletion in \
-                 chat before this call runs. Wait for the user to click \"Autoriser\" in the \
-                 chat UI; the tool will execute on their next message and you will see its \
-                 result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

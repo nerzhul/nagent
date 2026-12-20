@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{confirm_reason, label_names, parse_enum, parse_limit, run};
+use super::{label_names, parse_enum, parse_limit, run};
 use crate::agents::{Agent, AgentError, UserContext};
 
 const STATES: &[&str] = &["unstarted", "started", "done"];
@@ -43,7 +43,7 @@ crate::agents::agent_descriptor!(
     ListEpicsAgent,
     "shortcut_list_epics",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(ListEpicsAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))
@@ -101,7 +101,7 @@ impl Agent for ListEpicsAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

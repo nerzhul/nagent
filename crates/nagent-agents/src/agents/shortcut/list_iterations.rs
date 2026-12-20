@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{confirm_reason, label_names, parse_limit, run};
+use super::{label_names, parse_limit, run};
 use crate::agents::{Agent, AgentError, UserContext};
 
 pub struct ListIterationsAgent {
@@ -38,7 +38,7 @@ crate::agents::agent_descriptor!(
     ListIterationsAgent,
     "shortcut_list_iterations",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(ListIterationsAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))
@@ -92,7 +92,7 @@ impl Agent for ListIterationsAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

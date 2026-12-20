@@ -64,7 +64,7 @@ crate::agents::agent_descriptor!(
     ListNotificationsAgent,
     "github_list_notifications",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListNotificationsAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

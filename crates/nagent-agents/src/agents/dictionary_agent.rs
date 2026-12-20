@@ -112,7 +112,7 @@ crate::agents::agent_descriptor!(
     DictionaryAgent,
     "dictionary",
     "dictionary-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(DictionaryAgent::with_shared_pool(
             pool.public(),
             cfgs.dictionary.clone(),

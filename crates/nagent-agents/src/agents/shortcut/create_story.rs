@@ -404,7 +404,7 @@ crate::agents::agent_descriptor!(
     CreateStoryAgent,
     "shortcut_create_story",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(CreateStoryAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))

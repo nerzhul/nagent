@@ -122,7 +122,7 @@ pub(crate) fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
     web_egress_config(cfg)
 }
 
-crate::agents::agent_descriptor!(WebFetchAgent, "web_fetch", "web-agent", |cfgs, pool| {
+crate::agents::agent_descriptor!(WebFetchAgent, "web_fetch", "web-agent", confirm: OnArgs, |cfgs, pool| {
     Ok(Box::new(WebFetchAgent::with_pool(
         pool.strict(),
         cfgs.web_fetch.clone(),

@@ -233,7 +233,7 @@ crate::agents::agent_descriptor!(
     StockAgent,
     "get_stock_quote",
     "stock-agent-stooq",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(StockAgent::with_shared_pool(
             pool.public(),
             cfgs.stock.clone(),

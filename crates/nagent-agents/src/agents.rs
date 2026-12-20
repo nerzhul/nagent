@@ -27,7 +27,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -821,6 +821,74 @@ impl ConfirmationDecision {
     }
 }
 
+/// Declarative baseline for an agent's confirmation policy.
+/// Declared on the [`AgentDescriptor`] via the `confirm:` clause of
+/// the `agent_descriptor!` macro; the agent's `requires_confirmation`
+/// impl reads it through [`baseline_confirmation`] as the default and
+/// refines on top when the policy is argument-aware
+/// ([`ConfirmPolicy::OnArgs`]). The declaration site is the single
+/// reviewable policy surface: `descriptor_table_tests` asserts the
+/// declaration and the enforcement never drift for any registered
+/// agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmPolicy {
+    /// Never ask — the call is side-effect-free or trivially
+    /// reversible. Examples: calculate, unit_convert, get_datetime,
+    /// search_tools.
+    Never,
+    /// Always ask — every call parks for explicit user approval.
+    /// Examples: email_send, save_skill, local_delete_file.
+    Always,
+    /// Ask on read — reading sensitive data requires confirmation.
+    /// Examples: email_list_inbox, caldav_list_events, memory_recall.
+    OnRead,
+    /// Ask on write — mutating state requires confirmation.
+    /// Examples: caldav_create_event, memory_store.
+    OnWrite,
+    /// The policy depends on the call arguments — the agent keeps a
+    /// custom `requires_confirmation` impl that refines on top.
+    /// Examples: web_fetch (host allowlist), local_exec (argv check),
+    /// GitHub account pickers.
+    OnArgs,
+}
+
+impl ConfirmPolicy {
+    /// Wire name used by `GET /v1/agents` (`"never"` etc.).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ConfirmPolicy::Never => "never",
+            ConfirmPolicy::Always => "always",
+            ConfirmPolicy::OnRead => "on_read",
+            ConfirmPolicy::OnWrite => "on_write",
+            ConfirmPolicy::OnArgs => "on_args",
+        }
+    }
+}
+
+/// Build a [`ConfirmationDecision`] from a descriptor's declarative
+/// baseline. Used by agents whose confirmation policy is fully
+/// described by their [`ConfirmPolicy`] — no argument-aware refinement
+/// needed. Agents that keep a custom impl (the `OnArgs` posture) do
+/// not call this.
+pub fn baseline_confirmation(policy: ConfirmPolicy, agent_name: &str) -> ConfirmationDecision {
+    match policy {
+        ConfirmPolicy::Never => ConfirmationDecision::Allow,
+        ConfirmPolicy::Always => ConfirmationDecision::NeedsConfirmation {
+            reason: format!("{agent_name} requires explicit user approval"),
+        },
+        ConfirmPolicy::OnRead => ConfirmationDecision::NeedsConfirmation {
+            reason: format!("{agent_name} reads sensitive data — confirm to proceed"),
+        },
+        ConfirmPolicy::OnWrite => ConfirmationDecision::NeedsConfirmation {
+            reason: format!("{agent_name} modifies state — confirm to proceed"),
+        },
+        ConfirmPolicy::OnArgs => ConfirmationDecision::NeedsConfirmation {
+            reason: "default-deny: argument-aware policy — see agent impl".into(),
+        },
+    }
+}
+
 /// One registered chat agent.
 ///
 /// `Send + Sync` is required because `AppState` is cloned into every
@@ -878,6 +946,13 @@ pub trait Agent: Send + Sync {
     /// this call without an extra user confirmation step? Default
     /// is `NeedsConfirmation` for every agent — `web_fetch` overrides
     /// this to enforce the indirect prompt-injection rule (plan #10).
+    ///
+    /// Stage 2 (descriptor policy): descriptor-registered agents
+    /// declare their baseline on `AgentDescriptor::confirm`
+    /// ([`ConfirmPolicy`]) and read it through [`baseline_confirmation`];
+    /// argument-aware agents (`OnArgs`) keep a custom impl that
+    /// refines on top. Agents pushed outside the descriptor table
+    /// keep the default-deny posture below.
     ///
     /// this is now strictly per-call — every
     /// gated call requires a fresh user click. The previous
@@ -1842,6 +1917,15 @@ impl AgentRegistry {
             .map(|a| {
                 let dummy_ctx =
                     UserContext::for_tests(Uuid::nil(), ServiceRegistry::empty().into_arc());
+                // The descriptor table is the single declaration site
+                // for the confirmation policy; agents pushed outside
+                // the table have no declaration to surface. The
+                // `name() == id` invariant is enforced by
+                // `descriptor_table_tests`, so the join is exact.
+                let confirm_policy = AGENT_DESCRIPTORS
+                    .iter()
+                    .find(|d| d.id == a.name())
+                    .map(|d| d.confirm.as_str().to_string());
                 AgentSummary {
                     name: a.name().to_string(),
                     description: a.description().to_string(),
@@ -1849,6 +1933,7 @@ impl AgentRegistry {
                     requires_confirmation: !a
                         .requires_confirmation(&dummy_ctx, &Value::Null)
                         .is_allowed(),
+                    confirm_policy,
                 }
             })
             .collect()
@@ -1903,6 +1988,11 @@ pub struct AgentSummary {
     pub description: String,
     pub untrusted_output: bool,
     pub requires_confirmation: bool,
+    /// Declarative confirmation policy name (`"never"` / `"always"` /
+    /// `"on_read"` / `"on_write"` / `"on_args"`) from the agent's
+    /// descriptor. `None` for agents pushed outside the descriptor
+    /// table (`push_agent_boxed`): there is no declaration to surface.
+    pub confirm_policy: Option<String>,
 }
 
 // One line per agent. Adding a new agent is:
@@ -1951,17 +2041,39 @@ pub type AgentBuildFn =
 /// instead of hardcoding a literal, so the registration site stays
 /// the single reviewable policy surface. Omitting the `untrusted:`
 /// clause declares the trait default (`true` — output fenced).
+///
+/// Stage 2 adds the confirmation baseline the same way:
+/// `agent_descriptor!(Type, id, "feature", confirm: never, …)` records
+/// `confirm: ConfirmPolicy::Never` on the descriptor. Agents whose
+/// policy is fully declarative read it through
+/// [`baseline_confirmation`]; `OnArgs` agents keep a custom
+/// `requires_confirmation` impl that refines on top. Omitting the
+/// `confirm:` clause defaults to [`ConfirmPolicy::OnArgs`] — the
+/// safest default, since it preserves the existing custom impls
+/// (and the trait default-deny) unchanged.
 macro_rules! agent_descriptor {
     ($agent:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
-        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, true, |$cfgs, $pool| $body }
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, true, OnArgs, |$cfgs, $pool| $body }
     };
     ($agent:ident, $id:literal, $feature:literal, untrusted: $untrusted:literal, |$cfgs:ident, $pool:ident| $body:block) => {
-        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, $untrusted, |$cfgs, $pool| $body }
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, $untrusted, OnArgs, |$cfgs, $pool| $body }
     };
     ($agent:ident, $desc:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
-        agent_descriptor! { $agent, $desc, $id, $feature, true, |$cfgs, $pool| $body }
+        agent_descriptor! { $agent, $desc, $id, $feature, true, OnArgs, |$cfgs, $pool| $body }
     };
-    ($agent:ident, $desc:ident, $id:literal, $feature:literal, $untrusted:literal, |$cfgs:ident, $pool:ident| $body:block) => {
+    ($agent:ident, $id:literal, $feature:literal, confirm: $confirm:ident, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, true, $confirm, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $id:literal, $feature:literal, untrusted: $untrusted:literal, confirm: $confirm:ident, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, $untrusted, $confirm, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $desc:ident, $id:literal, $feature:literal, confirm: $confirm:ident, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, $desc, $id, $feature, true, $confirm, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $desc:ident, $id:literal, $feature:literal, untrusted: $untrusted:literal, confirm: $confirm:ident, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, $desc, $id, $feature, $untrusted, $confirm, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $desc:ident, $id:literal, $feature:literal, $untrusted:literal, $confirm:ident, |$cfgs:ident, $pool:ident| $body:block) => {
         impl $agent {
             pub const $desc: $crate::agents::AgentDescriptor = {
                 fn build(
@@ -1977,6 +2089,7 @@ macro_rules! agent_descriptor {
                     id: $id,
                     feature: $feature,
                     untrusted_output: $untrusted,
+                    confirm: $crate::agents::ConfirmPolicy::$confirm,
                     build,
                 }
             };
@@ -2009,6 +2122,14 @@ pub struct AgentDescriptor {
     /// MCP tools) declare the policy in their own impl block —
     /// there is no descriptor to read.
     pub untrusted_output: bool,
+    /// Declarative confirmation baseline (stage 2): the posture the
+    /// agent's `requires_confirmation` impl reads through
+    /// [`baseline_confirmation`]. `OnArgs` (the default arm) means the
+    /// policy is argument-aware and the agent keeps a custom impl —
+    /// same posture as the trait default-deny, so an agent that never
+    /// migrated is unaffected. `descriptor_table_tests` asserts the
+    /// declaration and the enforcement never drift.
+    pub confirm: ConfirmPolicy,
     /// Build a boxed instance from the global agent configs and
     /// the shared [`EgressPool`]. Returning `Err` is for agents
     /// whose config is invalid (a missing API key, an unparseable

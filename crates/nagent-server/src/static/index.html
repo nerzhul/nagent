@@ -2094,6 +2094,170 @@
       </ul>
     </section>
 
+    <section class="settings-section" id="settings-audit" data-section-page="audit" hidden
+             role="tabpanel" aria-labelledby="settings-audit-title">
+      <h3 id="settings-audit-title" class="settings-section-title" data-i18n="settings.audit.title">
+        Audit center
+      </h3>
+      <p class="settings-section-help" data-i18n="settings.audit.help">
+        Why did the agent do that — read-only observability over auth events, webhook
+        deliveries, runs, approvals and tool grants. Nothing on this page dispatches an
+        agent; the only mutation is revoking a permanent tool grant (Settings → Tools).
+      </p>
+
+      <div class="audit-tabs" role="tablist" aria-label="Audit sources">
+        <button type="button" class="audit-tab" role="tab"
+                :aria-selected="activeTab === 'overview' ? 'true' : 'false'"
+                @click="selectTab('overview')">{{ $t('settings.audit.tabOverview') }}</button>
+        <button type="button" class="audit-tab" role="tab"
+                :aria-selected="activeTab === 'auth' ? 'true' : 'false'"
+                @click="selectTab('auth')">{{ $t('settings.audit.tabAuth') }}</button>
+        <button type="button" class="audit-tab" role="tab"
+                :aria-selected="activeTab === 'webhooks' ? 'true' : 'false'"
+                @click="selectTab('webhooks')">{{ $t('settings.audit.tabWebhooks') }}</button>
+        <button type="button" class="audit-tab" role="tab"
+                :aria-selected="activeTab === 'runs' ? 'true' : 'false'"
+                @click="selectTab('runs')">{{ $t('settings.audit.tabRuns') }}</button>
+        <button type="button" class="audit-tab" role="tab"
+                :aria-selected="activeTab === 'approvals' ? 'true' : 'false'"
+                @click="selectTab('approvals')">{{ $t('settings.audit.tabApprovals') }}</button>
+      </div>
+
+      <div v-if="banner" class="settings-integrations-banner">{{ banner }}</div>
+      <p v-else-if="!authed" class="settings-integrations-empty">Sign in to view your audit trail.</p>
+
+      <template v-else>
+        <div v-if="loading" class="settings-integrations-empty">Loading…</div>
+
+        <div v-if="!loading && activeTab === 'overview'" class="audit-panel">
+          <section>
+            <h4>Recent auth events</h4>
+            <div class="audit-table-wrap">
+              <table v-if="overview && overview.auth_events && overview.auth_events.length" class="prs-table">
+                <thead>
+                  <tr><th>Kind</th><th>Provider</th><th>Service</th><th>When</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="e in overview.auth_events" :key="e.id">
+                    <td><code>{{ e.kind }}</code></td>
+                    <td>{{ e.provider }}</td>
+                    <td>{{ e.target_service || "—" }}</td>
+                    <td>{{ formatDateTime(e.occurred_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-else class="audit-empty">No auth events yet.</p>
+            </div>
+          </section>
+          <section>
+            <h4>Recent webhook deliveries</h4>
+            <div class="audit-table-wrap">
+              <table v-if="overview && overview.webhook_events && overview.webhook_events.length" class="prs-table">
+                <thead>
+                  <tr><th>Source</th><th>Event</th><th>Status</th><th>When</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="e in overview.webhook_events" :key="e.id">
+                    <td>{{ e.source }}</td>
+                    <td>{{ e.event || "—" }}</td>
+                    <td>{{ e.status }}</td>
+                    <td>{{ formatDateTime(e.received_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-else class="audit-empty">No webhook deliveries yet.</p>
+            </div>
+          </section>
+          <section>
+            <h4>Tool permissions</h4>
+            <p class="audit-count">
+              {{ overview ? overview.tool_permissions_count : 0 }} permanent grant(s).
+            </p>
+          </section>
+        </div>
+
+        <div v-if="!loading && activeTab === 'auth'" class="audit-panel">
+          <div class="audit-table-wrap">
+            <table v-if="authEvents && authEvents.length" class="prs-table">
+              <thead>
+                <tr><th>Kind</th><th>Provider</th><th>IP</th><th>Service</th><th>When</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="e in authEvents" :key="e.id">
+                  <td><code>{{ e.kind }}</code></td>
+                  <td>{{ e.provider }}</td>
+                  <td>{{ e.ip || "—" }}</td>
+                  <td>{{ e.target_service || "—" }}</td>
+                  <td>{{ formatDateTime(e.occurred_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="audit-empty">No auth events.</p>
+          </div>
+        </div>
+
+        <div v-if="!loading && activeTab === 'webhooks'" class="audit-panel">
+          <div class="audit-table-wrap">
+            <table v-if="webhookEvents && webhookEvents.length" class="prs-table">
+              <thead>
+                <tr><th>Source</th><th>Event</th><th>Repo</th><th>Status</th><th>When</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="e in webhookEvents" :key="e.id">
+                  <td>{{ e.source }}</td>
+                  <td>{{ e.event || "—" }}</td>
+                  <td>{{ e.repo || "—" }}</td>
+                  <td>{{ e.status }}</td>
+                  <td>{{ formatDateTime(e.received_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="audit-empty">No webhook events.</p>
+          </div>
+        </div>
+
+        <div v-if="!loading && activeTab === 'runs'" class="audit-panel">
+          <div class="audit-table-wrap">
+            <table v-if="runs && runs.length" class="prs-table">
+              <thead>
+                <tr><th>Blueprint</th><th>Task</th><th>Status</th><th>Source</th><th>Started</th><th>Finished</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in runs" :key="r.id">
+                  <td>{{ r.blueprint }}</td>
+                  <td>{{ r.task || "—" }}</td>
+                  <td>{{ r.status }}</td>
+                  <td>{{ r.source || "—" }}</td>
+                  <td>{{ formatDateTime(r.started_at) }}</td>
+                  <td>{{ formatDateTime(r.finished_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="audit-empty">No runs yet.</p>
+          </div>
+        </div>
+
+        <div v-if="!loading && activeTab === 'approvals'" class="audit-panel">
+          <div class="audit-table-wrap">
+            <table v-if="approvals && approvals.length" class="prs-table">
+              <thead>
+                <tr><th>Tool</th><th>Status</th><th>Decided by</th><th>When</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="a in approvals" :key="a.id">
+                  <td><code>{{ a.tool_name }}</code></td>
+                  <td>{{ a.status }}</td>
+                  <td>{{ a.decided_by || "—" }}</td>
+                  <td>{{ formatDateTime(a.created_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="audit-empty">No approvals yet.</p>
+          </div>
+        </div>
+      </template>
+    </section>
+
     <section class="settings-section" id="settings-notifications" data-section-page="notifications" hidden
              role="tabpanel" aria-labelledby="settings-notifications-title">
       <h3 id="settings-notifications-title" class="settings-section-title">
@@ -2458,6 +2622,7 @@
   <script type="module" src="/static/chat/activity.js"></script>
   <script type="module" src="/static/chat/activity-panel.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>
+  <script type="module" src="/static/settings-audit.js"></script>
   <script type="module" src="/static/chat-chrome-view.js"></script>
   <script type="module" src="/static/chat-settings-sheet.js"></script>
   <script type="module" src="/static/chat-messages-view.js"></script>

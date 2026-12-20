@@ -36,7 +36,7 @@ crate::agents::agent_descriptor!(
     "shortcut_list_templates",
     "shortcut-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ListTemplatesAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ListTemplatesAgent::new())) }
 );
 
 #[async_trait]
@@ -72,9 +72,7 @@ impl Agent for ListTemplatesAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Local read of the user's own vault field: no third-party
-        // call, no confirmation (same posture as `get_datetime`).
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

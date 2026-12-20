@@ -12,6 +12,9 @@
 //!   `read_document`) callable from the LLM proxy through OpenAI-style
 //!   tool/function calling. Direct agent HTTP routes live in
 //!   [`crate::agents::routes`].
+//! - [`audit`] — unified audit center (X12): read-only
+//!   `/api/audit*` observability over auth events, webhook
+//!   deliveries, runs, approvals and tool grants.
 //! - [`auth`] — multi-user authentication (password / OIDC / passkey)
 //!   plus the cookie + bearer session machinery. Login-attempt
 //!   rate-limit lives at [`crate::auth::login_rate_limit`].
@@ -60,6 +63,7 @@
 
 pub mod agents;
 pub mod app;
+pub mod audit;
 pub mod auth;
 pub mod blueprints;
 pub mod chat;

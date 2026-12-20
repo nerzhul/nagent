@@ -36,7 +36,7 @@ crate::agents::agent_descriptor!(
     CreatePrAgent,
     "github_create_pr",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(CreatePrAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

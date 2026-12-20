@@ -94,7 +94,7 @@ crate::agents::agent_descriptor!(
     "project_memory_store",
     "project-memory-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ProjectMemoryStoreAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ProjectMemoryStoreAgent::new())) }
 );
 
 #[async_trait]
@@ -147,10 +147,7 @@ impl Agent for ProjectMemoryStoreAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // `Allow`. The write is reversible through
-        // `project_memory_forget` and guarded by the redaction scan
-        // above, so it does not need an approval card.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -218,7 +215,7 @@ crate::agents::agent_descriptor!(
     "project_recall",
     "project-memory-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ProjectRecallAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ProjectRecallAgent::new())) }
 );
 
 #[async_trait]
@@ -268,8 +265,7 @@ impl Agent for ProjectRecallAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // read-only, `Allow`.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -340,7 +336,7 @@ crate::agents::agent_descriptor!(
     "project_memory_forget",
     "project-memory-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ProjectMemoryForgetAgent::new())) }
+    confirm: OnWrite, |_cfgs, _pool| { Ok(Box::new(ProjectMemoryForgetAgent::new())) }
 );
 
 #[async_trait]
@@ -375,14 +371,7 @@ impl Agent for ProjectMemoryForgetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // destructive in the UX sense (the entry
-        // disappears and `project_memory_store` would have to
-        // re-learn it), so the user sees an "are you sure?" bubble.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: "project_memory_forget permanently removes the project entry; confirm before \
-                     proceeding so the user sees a 'forget this note?' bubble."
-                .to_string(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

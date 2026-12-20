@@ -71,7 +71,7 @@ crate::agents::agent_descriptor!(
     GetEventAgent,
     "caldav_get_event",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(GetEventAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnRead, |cfgs, _pool| { Ok(Box::new(GetEventAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -106,21 +106,7 @@ impl Agent for GetEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate. See
-        // `caldav_list_events::requires_confirmation` for the
-        // rationale: the previous same-turn re-call shortcut is
-        // closed, the only click-skip is the session-wide
-        // override that lives in the tool loop.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` reads a single event from the user's CalDAV calendar. Calendar \
-                 contents are sensitive. The user must explicitly confirm the read in chat \
-                 before this call runs. Wait for the user to click \"Autoriser\" in the chat \
-                 UI; the tool will execute on their next message and you will see its result \
-                 then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

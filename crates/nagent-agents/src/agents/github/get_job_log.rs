@@ -42,7 +42,7 @@ crate::agents::agent_descriptor!(
     GetJobLogAgent,
     "github_get_job_log",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(GetJobLogAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

@@ -25,7 +25,7 @@ crate::agents::agent_descriptor!(
     ListPrCommitsAgent,
     "github_list_pr_commits",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListPrCommitsAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{cached_get_groups, confirm_reason, project_team};
+use super::{cached_get_groups, project_team};
 use crate::agents::{Agent, AgentError, UserContext};
 
 pub struct ListTeamsAgent {
@@ -27,7 +27,7 @@ crate::agents::agent_descriptor!(
     ListTeamsAgent,
     "shortcut_list_teams",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(ListTeamsAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))
@@ -72,7 +72,7 @@ impl Agent for ListTeamsAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

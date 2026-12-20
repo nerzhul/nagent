@@ -76,7 +76,7 @@ crate::agents::agent_descriptor!(
     "memory_store",
     "memory-agent",
     untrusted: false,
-    |cfgs, _pool| { Ok(Box::new(MemoryStoreAgent::from_config(cfgs.memory.clone()))) }
+    confirm: OnWrite, |cfgs, _pool| { Ok(Box::new(MemoryStoreAgent::from_config(cfgs.memory.clone()))) }
 );
 
 crate::agents::agent_descriptor!(
@@ -84,7 +84,7 @@ crate::agents::agent_descriptor!(
     "memory_recall",
     "memory-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnRead, |cfgs, _pool| {
         Ok(Box::new(MemoryRecallAgent::from_config(
             cfgs.memory.clone(),
         )))
@@ -96,7 +96,7 @@ crate::agents::agent_descriptor!(
     "memory_list",
     "memory-agent",
     untrusted: false,
-    |cfgs, _pool| { Ok(Box::new(MemoryListAgent::from_config(cfgs.memory.clone(),))) }
+    confirm: OnRead, |cfgs, _pool| { Ok(Box::new(MemoryListAgent::from_config(cfgs.memory.clone(),))) }
 );
 
 crate::agents::agent_descriptor!(
@@ -104,7 +104,7 @@ crate::agents::agent_descriptor!(
     "memory_forget",
     "memory-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnWrite, |cfgs, _pool| {
         Ok(Box::new(MemoryForgetAgent::from_config(
             cfgs.memory.clone(),
         )))
@@ -175,13 +175,7 @@ impl Agent for MemoryStoreAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::NeedsConfirmation {
-            reason: concat!(
-                "Store a durable fact the user explicitly stated — the agent persists it in encrypted form. ",
-                "The user should be warned before writing a new fact.",
-            )
-            .to_string(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -300,14 +294,7 @@ impl Agent for MemoryRecallAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::NeedsConfirmation {
-            reason: concat!(
-                "Recall specific memories for the current user — the LLM uses this when an ",
-                "auto-injected system block didn't include the fact it needs. The recall is read-only ",
-                "and does not modify state, so the gate is a courtesy rather than a safety requirement.",
-            )
-            .to_string(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -416,14 +403,7 @@ impl Agent for MemoryListAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::NeedsConfirmation {
-            reason: concat!(
-                "List the durable facts currently stored for the current user — metadata only ",
-                "no plaintext value or notes, so this cannot be used to dump secrets. The gate ensures the ",
-                "chat UI doesn't accidentally expose encrypted values via the list endpoint.",
-            )
-            .to_string(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -519,17 +499,7 @@ impl Agent for MemoryForgetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // destructive in the UX sense (the row
-        // disappears and `memory_store` would have to re-create
-        // it from scratch). The reason string is surfaced to the
-        // LLM verbatim so the next round sees a clear
-        // "Utilisateur refusé" on `Deny`.
-        ConfirmationDecision::NeedsConfirmation {
-            reason:
-                "memory_forget permanently removes the row; confirm before proceeding so the user \
-                 sees a 'forget this memory?' bubble."
-                    .to_string(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

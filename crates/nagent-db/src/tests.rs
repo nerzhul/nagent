@@ -3004,6 +3004,71 @@ mod blueprints {
         );
     }
 
+    /// X12 audit center: the runs view reuses the recent-runs
+    /// projection with an optional exact `status` filter.
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn list_recent_runs_filtered_by_status() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let blueprint = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("audit-bp"))
+            .await
+            .unwrap();
+        let start = || NewBlueprintRun {
+            blueprint_id: blueprint.id,
+            inputs: "{}".into(),
+            source: "manual".into(),
+            schedule_id: None,
+            webhook_event_id: None,
+            sandbox_id: None,
+        };
+        let done = db
+            .for_user(alice)
+            .blueprints()
+            .start_run(start())
+            .await
+            .unwrap();
+        db.for_user(alice)
+            .blueprints()
+            .finish_run(done.id, "ok", None, None)
+            .await
+            .unwrap();
+        let running = db
+            .for_user(alice)
+            .blueprints()
+            .start_run(start())
+            .await
+            .unwrap();
+
+        let scoped = db.for_user(alice).blueprints();
+        let all = scoped.list_recent_runs_filtered(10, None).await.unwrap();
+        assert_eq!(all.len(), 2);
+
+        let ok = scoped
+            .list_recent_runs_filtered(10, Some("ok"))
+            .await
+            .unwrap();
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].id, done.id);
+        assert_eq!(ok[0].blueprint, "audit-bp");
+
+        let running_only = scoped
+            .list_recent_runs_filtered(10, Some("running"))
+            .await
+            .unwrap();
+        assert_eq!(running_only.len(), 1);
+        assert_eq!(running_only[0].id, running.id);
+    }
+
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn skills_runbook_attachments_round_trip() {
@@ -4564,6 +4629,188 @@ mod outbound_webhooks_repo {
             .await
             .unwrap();
         assert_eq!(row.hmac_secret.as_deref(), Some(sealed));
+    }
+}
+
+/// X12 audit center: `Events::list_for_user` — per-user scoping,
+/// exact `kind` filter, RFC 3339 `since` filter, limit cap.
+mod events_repo {
+    use super::*;
+    use chrono::{DateTime, Utc};
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    /// Re-emit through `to_rfc3339()` so the inserted TEXT matches
+    /// the format the repository's own writes and the `since`
+    /// filter produce.
+    fn ts(s: &str) -> String {
+        DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&Utc)
+            .to_rfc3339()
+    }
+
+    async fn insert_event(db: &crate::Db, user: Uuid, kind: &str, occurred_at: &str) {
+        db.raw_insert_one_str(
+            "INSERT INTO auth_events (id, user_id, kind, provider, occurred_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            &[
+                &Uuid::new_v4().to_string(),
+                &user.to_string(),
+                kind,
+                "local",
+                &ts(occurred_at),
+            ],
+        )
+        .await
+        .unwrap();
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn list_for_user_scoping_filters_and_limit() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+
+        insert_event(&db, alice, "login_success", "2026-01-01T00:00:00Z").await;
+        insert_event(&db, alice, "logout", "2026-06-01T00:00:00Z").await;
+        insert_event(&db, alice, "login_failure", "2026-12-01T00:00:00Z").await;
+        insert_event(&db, bob, "login_success", "2026-07-01T00:00:00Z").await;
+
+        let events = db.admin().events;
+
+        // Newest first, per-user scope.
+        let all = events.list_for_user(alice, 50, None, None).await.unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].kind, "login_failure");
+        assert_eq!(all[1].kind, "logout");
+        assert_eq!(all[2].kind, "login_success");
+        assert!(all.iter().all(|e| e.user_id == Some(alice)));
+        assert!(all.iter().all(|e| e.id.get_version_num() == 4));
+
+        // bob sees only his own row.
+        let bobs = events.list_for_user(bob, 50, None, None).await.unwrap();
+        assert_eq!(bobs.len(), 1);
+        assert_eq!(bobs[0].kind, "login_success");
+
+        // Exact kind filter.
+        let logins = events
+            .list_for_user(alice, 50, Some("login_success"), None)
+            .await
+            .unwrap();
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].kind, "login_success");
+
+        // `since` filter (RFC 3339): drops the January row.
+        let recent = events
+            .list_for_user(alice, 50, None, Some("2026-05-01T00:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].kind, "login_failure");
+        assert_eq!(recent[1].kind, "logout");
+
+        // Limit cap.
+        let capped = events.list_for_user(alice, 2, None, None).await.unwrap();
+        assert_eq!(capped.len(), 2);
+
+        // An unparseable `since` fails closed with a 400-shaped
+        // error instead of silently dropping the filter.
+        let bad = events
+            .list_for_user(alice, 50, None, Some("not-a-timestamp"))
+            .await;
+        assert!(matches!(bad, Err(crate::Error::BadRequest(_))));
+    }
+}
+
+/// X12 audit center: `WebhookEvents::list_for_user` — per-user
+/// scoping, status filter, limit cap.
+mod webhook_events_repo {
+    use super::*;
+    use crate::types::NewWebhookEvent;
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    async fn deliver(db: &crate::Db, delivery_id: &str, user: Option<Uuid>) -> Uuid {
+        let id = Uuid::new_v4();
+        db.admin()
+            .webhook_events
+            .insert_if_absent(NewWebhookEvent {
+                id,
+                source: "github".to_string(),
+                delivery_id: delivery_id.to_string(),
+                payload_sha256: "abc123".to_string(),
+                event_summary: None,
+            })
+            .await
+            .unwrap();
+        if let Some(user) = user {
+            db.admin()
+                .webhook_events
+                .attach("github", delivery_id, Some("push"), Some("org/repo"), user)
+                .await
+                .unwrap();
+        }
+        id
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn list_for_user_scoping_and_status_filter() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+
+        deliver(&db, "d1", Some(alice)).await;
+        let d2 = deliver(&db, "d2", Some(alice)).await;
+        deliver(&db, "d3", Some(bob)).await;
+        deliver(&db, "d4", None).await;
+
+        let events = db.admin().webhook_events;
+
+        // alice sees her two rows; bob sees his; the owner-less
+        // row (unresolved binding) is invisible to everyone.
+        let alices = events.list_for_user(alice, 50, None).await.unwrap();
+        assert_eq!(alices.len(), 2);
+        assert!(alices.iter().all(|e| e.user_id == Some(alice)));
+        let bobs = events.list_for_user(bob, 50, None).await.unwrap();
+        assert_eq!(bobs.len(), 1);
+        assert_eq!(bobs[0].delivery_id, "d3");
+
+        // Status filter: d2 moves to `failed` (no run link — the
+        // `run_id` column FKs blueprint_runs, and the drain owns
+        // that transition in production), the rest stay `pending`.
+        events.mark_failed(d2, "stale event").await.unwrap();
+        let failed = events
+            .list_for_user(alice, 50, Some("failed"))
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].delivery_id, "d2");
+        assert_eq!(failed[0].error.as_deref(), Some("stale event"));
+        let pending = events
+            .list_for_user(alice, 50, Some("pending"))
+            .await
+            .unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].delivery_id, "d1");
+
+        // Limit cap.
+        let capped = events.list_for_user(alice, 1, None).await.unwrap();
+        assert_eq!(capped.len(), 1);
     }
 }
 

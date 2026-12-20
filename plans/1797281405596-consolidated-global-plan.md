@@ -161,7 +161,8 @@ Piper stays the default engine.
 - **X12 — unified audit center** (M): a read-only UI over
   `auth_events`, `tool_permissions`, runs, approvals and
   `webhook_events` — "why did the agent do that", per autonomous
-  action. Observability only (AGENTS.md §9).
+  action. Observability only (AGENTS.md §9). Implementation plan:
+  `plans/1797500000005-implementation-x12-audit-center.md`.
 - **B6 — privacy tiers + provider routing** (M–L): every agent
   declares `data_class = public | personal | sensitive`; with
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
@@ -190,7 +191,8 @@ files stays not-worth-it. Annex with full detail:
 - **Descriptor policy stage 2** (S–M): `requires_confirmation`
   descriptor-driven (declarative baseline on the descriptor; the
   argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
-  pickers — keep their trait refinement on top).
+  pickers — keep their trait refinement on top). Implementation plan:
+  `plans/1797500000004-implementation-descriptor-policy-stage2.md`.
 
 ### 4.3 Big bets (quarter-scale, deferred)
 
@@ -204,9 +206,9 @@ observability first, consumer breadth last. P0 = start now.
 
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
-| 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
+| 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability. Impl: `plans/1797500000005-implementation-x12-audit-center.md` |
 | 2 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
-| 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
+| 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win. Impl: `plans/1797500000004-implementation-descriptor-policy-stage2.md` |
 | 4 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Replace espeak fast path with quality G2P; run MOS+RTF gate before any default flip |
 | 5 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
 | 6 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |

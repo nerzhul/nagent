@@ -99,7 +99,7 @@ crate::agents::agent_descriptor!(
     LinkPreviewAgent,
     "link_preview",
     "web-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(LinkPreviewAgent::with_pool(
             pool.strict(),
             cfgs.web_fetch.clone(),

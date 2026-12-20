@@ -381,7 +381,7 @@ crate::agents::agent_descriptor!(
     StockAgent,
     "get_stock_quote",
     "stock-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         // Startup guard: the feature is
         // compiled in but no operator key is configured → refuse to
         // register. `AgentRegistry::from_config` logs the skip, so

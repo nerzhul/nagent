@@ -58,7 +58,7 @@ crate::agents::agent_descriptor!(
     ListInboxAgent,
     "email_list_inbox",
     "email-agent",
-    |cfgs, _pool| {
+    confirm: OnRead, |cfgs, _pool| {
         // IMAP-side agent: thread the IMAP allow-list so a
         // permissive read posture cannot accidentally
         // expose a write path. `imap: None` is the wire-
@@ -132,23 +132,7 @@ impl Agent for ListInboxAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Inbox contents are sensitive: even read access hits a
-        // third-party service with the user's credentials. Plan
-        // 1791834996882 closes the same-turn re-call shortcut —
-        // every call must require a fresh user click. The
-        // session-override button on the approval card remains the
-        // only click-skip path; that bypass lives in the tool
-        // loop's `force_allow` check, not here.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` reads the user's IMAP mailbox. Inbox contents are sensitive \
-                 (sender, subject, snippet). The user must explicitly confirm the read \
-                 in chat before this call runs. Wait for the user to click \"Autoriser\" \
-                 in the chat UI; the tool will execute on their next message and you \
-                 will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

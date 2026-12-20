@@ -41,7 +41,7 @@ crate::agents::agent_descriptor!(
     ReadFileAgent,
     "github_read_file",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ReadFileAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

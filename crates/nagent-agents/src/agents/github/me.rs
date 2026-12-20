@@ -36,7 +36,7 @@ fn project_me(raw: &Value) -> Value {
     })
 }
 
-crate::agents::agent_descriptor!(MeAgent, "github_me", "github-agent", |cfgs, pool| {
+crate::agents::agent_descriptor!(MeAgent, "github_me", "github-agent", confirm: OnArgs, |cfgs, pool| {
     Ok(Box::new(MeAgent::new(
         crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
     )))

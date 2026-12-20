@@ -49,7 +49,7 @@ crate::agents::agent_descriptor!(
     ListOrgReposAgent,
     "github_list_org_repos",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListOrgReposAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

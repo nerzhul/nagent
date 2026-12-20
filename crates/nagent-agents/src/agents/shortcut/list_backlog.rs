@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{confirm_reason, parse_limit, project_story, run};
+use super::{parse_limit, project_story, run};
 use crate::agents::{Agent, AgentError, UserContext};
 
 pub struct ListBacklogAgent {
@@ -25,7 +25,7 @@ crate::agents::agent_descriptor!(
     ListBacklogAgent,
     "shortcut_list_backlog",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(ListBacklogAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))
@@ -82,7 +82,7 @@ impl Agent for ListBacklogAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

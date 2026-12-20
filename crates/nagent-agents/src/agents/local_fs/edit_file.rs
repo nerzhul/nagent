@@ -18,10 +18,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
-use super::{
-    LocalFs, atomic_write, confirm_write_reason, display_root, ok, parse_common, resolve_root_arg,
-    root_param_description,
-};
+use super::{LocalFs, atomic_write, ok, parse_common, resolve_root_arg, root_param_description};
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -29,7 +26,6 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 /// echoed in the confirmation card preview. Both are
 /// caller-supplied (not read from disk), but capped so the card
 /// stays readable.
-const CONFIRM_PREVIEW_CHARS: usize = 256;
 
 #[derive(Clone)]
 pub struct EditFileAgent {
@@ -62,7 +58,7 @@ crate::agents::agent_descriptor!(
     "local_edit_file",
     "local-write-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnWrite, |cfgs, _pool| {
         // the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
         // they then only work inside an active per-user sandbox.
@@ -134,27 +130,8 @@ impl Agent for EditFileAgent {
         Self::DESCRIPTOR.untrusted_output
     }
 
-    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
-        let path = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<path>");
-        let preview = |key: &str| {
-            let s = args.get(key).and_then(|v| v.as_str()).unwrap_or("");
-            let t: String = s.chars().take(CONFIRM_PREVIEW_CHARS).collect();
-            if s.chars().count() > CONFIRM_PREVIEW_CHARS {
-                format!("{t}…")
-            } else {
-                t
-            }
-        };
-        let detail = format!(
-            "old_string preview: {} / new_string preview: {}",
-            preview("old_string"),
-            preview("new_string")
-        );
-        confirm_write_reason(self.name(), &root, path, &detail)
+    fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

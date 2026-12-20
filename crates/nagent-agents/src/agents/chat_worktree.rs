@@ -34,7 +34,7 @@ crate::agents::agent_descriptor!(
     "local_git_worktree",
     "local-write-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnWrite, |cfgs, _pool| {
         // Same fail-closed posture as the other `local-write-agent`
         // tools: refused when `[agents.local_fs].allowed_roots` is
         // empty AND `[sandboxes]` is off. Chat worktrees live inside

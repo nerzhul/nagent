@@ -100,7 +100,7 @@ crate::agents::agent_descriptor!(
     SuggestSlotsAgent,
     "caldav_suggest_slots",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(SuggestSlotsAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnRead, |cfgs, _pool| { Ok(Box::new(SuggestSlotsAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -191,18 +191,7 @@ impl Agent for SuggestSlotsAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Calendar contents are sensitive: even the read that
-        // feeds the gap computation hits a third-party service
-        // with the user's credentials. Same posture as
-        // `caldav_list_events`.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` reads the user's CalDAV calendar to compute free slots. Calendar \
-                 contents are sensitive (event titles, locations, descriptions). The user \
-                 must explicitly confirm the read in chat before this call runs.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

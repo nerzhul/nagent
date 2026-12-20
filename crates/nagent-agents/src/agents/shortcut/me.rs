@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{confirm_reason, find_member, mention_name_of, name_of_member, run};
+use super::{find_member, mention_name_of, name_of_member, run};
 use crate::agents::{Agent, UserContext};
 
 pub struct MeAgent {
@@ -22,7 +22,7 @@ impl MeAgent {
     }
 }
 
-crate::agents::agent_descriptor!(MeAgent, "shortcut_me", "shortcut-agent", |cfgs, pool| {
+crate::agents::agent_descriptor!(MeAgent, "shortcut_me", "shortcut-agent", confirm: OnRead, |cfgs, pool| {
     Ok(Box::new(MeAgent::new(ShortcutClient::new(
         cfgs.shortcut.clone(),
         pool.public(),
@@ -62,7 +62,7 @@ impl Agent for MeAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

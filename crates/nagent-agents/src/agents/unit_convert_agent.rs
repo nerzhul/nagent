@@ -121,7 +121,7 @@ crate::agents::agent_descriptor!(
     UnitConvertAgent,
     "unit_convert",
     "unit-convert-agent",
-    |cfgs, _pool| { Ok(Box::new(UnitConvertAgent::new(cfgs.unit_convert.clone(),))) }
+    confirm: Never, |cfgs, _pool| { Ok(Box::new(UnitConvertAgent::new(cfgs.unit_convert.clone(),))) }
 );
 
 #[async_trait]
@@ -164,10 +164,7 @@ impl Agent for UnitConvertAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Pure table-driven conversion: no I/O, no variable binding,
-        // no network. Gating every "12 miles en km" round behind
-        // an approval prompt would be pure friction.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {

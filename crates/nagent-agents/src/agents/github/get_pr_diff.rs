@@ -27,7 +27,7 @@ crate::agents::agent_descriptor!(
     GetPrDiffAgent,
     "github_get_pr_diff",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(GetPrDiffAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

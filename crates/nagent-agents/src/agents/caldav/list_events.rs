@@ -95,7 +95,7 @@ crate::agents::agent_descriptor!(
     ListEventsAgent,
     "caldav_list_events",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(ListEventsAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnRead, |cfgs, _pool| { Ok(Box::new(ListEventsAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -153,27 +153,7 @@ impl Agent for ListEventsAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Calendar contents are sensitive: even read access
-        // hits a third-party service with the user's
-        // credentials and exposes event titles, locations,
-        // attendees. Every call in the session requires a
-        // fresh user click on the inline approval card —
-        // there is no same-turn re-call shortcut any more.
-
-        // The user can still opt into
-        // a session-wide "Toujours pour cette session" for
-        // this tool, which the tool loop's `force_allow`
-        // bypass consults before calling this method.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` reads the user's CalDAV calendar. Calendar contents are \
-                 sensitive (event titles, locations, descriptions). The user must \
-                 explicitly confirm the read in chat before this call runs. Wait for \
-                 the user to click \"Autoriser\" in the chat UI; the tool will execute \
-                 on their next message and you will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

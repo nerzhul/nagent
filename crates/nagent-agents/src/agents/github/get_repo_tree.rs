@@ -26,7 +26,7 @@ crate::agents::agent_descriptor!(
     GetRepoTreeAgent,
     "github_get_repo_tree",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(GetRepoTreeAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

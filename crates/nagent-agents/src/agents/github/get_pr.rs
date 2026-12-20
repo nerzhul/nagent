@@ -21,7 +21,7 @@ impl GetPrAgent {
     }
 }
 
-crate::agents::agent_descriptor!(GetPrAgent, "github_get_pr", "github-agent", |cfgs, pool| {
+crate::agents::agent_descriptor!(GetPrAgent, "github_get_pr", "github-agent", confirm: OnArgs, |cfgs, pool| {
     Ok(Box::new(GetPrAgent::new(
         crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
     )))

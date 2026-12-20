@@ -103,7 +103,7 @@ crate::agents::agent_descriptor!(
     "search_tools",
     "tool-search-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: Never, |cfgs, _pool| {
         Ok(Box::new(ToolSearchAgent::from_config(
             cfgs.tool_search.clone(),
         )))
@@ -156,13 +156,7 @@ impl Agent for ToolSearchAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // `search_tools` is the LLM's primary tool-discovery
-        // interface — gating it would force the user to approve
-        // every catalog query, which defeats the purpose of the
-        // meta-tool. The result is server-generated (see
-        // `untrusted_output` above) so there is no remote
-        // content to redact.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn wire_router(&self, router: Arc<ToolsRouter>) {

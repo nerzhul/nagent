@@ -73,7 +73,7 @@ crate::agents::agent_descriptor!(
     CreateEventAgent,
     "caldav_create_event",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(CreateEventAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnWrite, |cfgs, _pool| { Ok(Box::new(CreateEventAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -125,22 +125,7 @@ impl Agent for CreateEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate. The previous
-        // confirm-then-execute short-circuit let the LLM bypass
-        // the card by re-invoking the same tool in the same
-        // turn — the user wants that vector closed. The
-        // session-override button on the approval card remains
-        // the only click-skip path; that bypass lives in the
-        // tool loop's `force_allow` check, not here.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` is a write tool that appends a new VEVENT to the user's CalDAV \
-                 calendar. The user must explicitly confirm the create in chat before this \
-                 call runs. Wait for the user to click \"Autoriser\" in the chat UI; the \
-                 tool will execute on their next message and you will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

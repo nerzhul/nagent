@@ -166,7 +166,7 @@ crate::agents::agent_descriptor!(
     WeatherAgent,
     "get_weather",
     "weather-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(WeatherAgent::with_shared_pool(
             pool.public(),
             cfgs.weather.clone(),

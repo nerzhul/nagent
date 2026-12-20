@@ -198,7 +198,7 @@ struct ClientCreds {
     client_secret: Option<String>,
 }
 
-crate::agents::agent_descriptor!(XTimelineAgent, "x_timeline", "x-agent", |cfgs, pool| {
+crate::agents::agent_descriptor!(XTimelineAgent, "x_timeline", "x-agent", confirm: OnRead, |cfgs, pool| {
     Ok(Box::new(XTimelineAgent::new(
         cfgs.x_timeline.clone(),
         pool.public(),

@@ -19,17 +19,13 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
-use super::{
-    LocalFs, atomic_write, confirm_write_reason, display_root, ok, parse_common, resolve_root_arg,
-    root_param_description,
-};
+use super::{LocalFs, atomic_write, ok, parse_common, resolve_root_arg, root_param_description};
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 /// Maximum number of content characters echoed in the confirmation
 /// card preview. The content is caller-supplied (not read from
 /// disk), but it is still capped so the card stays readable.
-const CONFIRM_PREVIEW_CHARS: usize = 512;
 
 #[derive(Clone)]
 pub struct WriteFileAgent {
@@ -61,7 +57,7 @@ crate::agents::agent_descriptor!(
     "local_write_file",
     "local-write-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnWrite, |cfgs, _pool| {
         // the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
         // they then only work inside an active per-user sandbox.
@@ -137,20 +133,8 @@ impl Agent for WriteFileAgent {
         Self::DESCRIPTOR.untrusted_output
     }
 
-    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
-        let path = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<path>");
-        let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-        let preview: String = content.chars().take(CONFIRM_PREVIEW_CHARS).collect();
-        let preview = if content.chars().count() > CONFIRM_PREVIEW_CHARS {
-            format!("{preview}…")
-        } else {
-            preview
-        };
-        confirm_write_reason(self.name(), &root, path, &preview)
+    fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

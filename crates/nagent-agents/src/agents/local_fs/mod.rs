@@ -83,7 +83,12 @@ pub use write_file::WriteFileAgent;
 use serde_json::{Value, json};
 
 use crate::LocalFsAgentConfig;
-use crate::agents::{AgentError, ConfirmationDecision};
+use crate::agents::AgentError;
+// The local-fs confirmation tests match on `ConfirmationDecision`;
+// production code no longer names the type after the stage-2
+// baseline migration (the agents read `DESCRIPTOR.confirm`).
+#[cfg(test)]
+use crate::agents::ConfirmationDecision;
 
 /// Shared argument parsing for the tools: the optional `root`
 /// string (omitted = the active dev sandbox, when one is attached to
@@ -174,46 +179,6 @@ pub(crate) fn ensure_enabled(sandbox: &FsSandbox) -> Result<(), AgentError> {
         Err(AgentError::AgentFailed(
             "local-fs is disabled: [agents.local_fs].allowed_roots is empty".into(),
         ))
-    }
-}
-
-/// Confirmation reason shared by both tools — names the tool, the
-/// root and (for reads) the path so the approval card is specific.
-/// Never contains file contents.
-pub(crate) fn confirm_reason(tool: &str, root: &str, path: Option<&str>) -> ConfirmationDecision {
-    let target = match path {
-        Some(p) => format!("`{p}` under `{root}`"),
-        None => format!("the tree under `{root}`"),
-    };
-    ConfirmationDecision::NeedsConfirmation {
-        reason: format!(
-            "`{tool}` reads the server's local filesystem ({target}). The user must \
-             explicitly confirm in chat before this call runs. Wait for the user to click \
-             \"Autoriser\" in the chat UI; the tool will execute on their next message and \
-             you will see its result then."
-        ),
-    }
-}
-
-/// Confirmation reason shared by the write tools — names the tool,
-/// the root, the path and a caller-capped content preview so the
-/// approval card shows exactly what will be written. Never
-/// contains anything read back from disk.
-#[cfg(feature = "local-write-agent")]
-pub(crate) fn confirm_write_reason(
-    tool: &str,
-    root: &str,
-    path: &str,
-    preview: &str,
-) -> ConfirmationDecision {
-    ConfirmationDecision::NeedsConfirmation {
-        reason: format!(
-            "`{tool}` writes to the server's local filesystem (`{path}` under `{root}`) \
-             with this content: {preview}. The user must explicitly confirm in chat \
-             before this call runs. Wait for the user to click \"Allow\" in the chat \
-             UI; the tool will execute on their next message and you will see its \
-             result then."
-        ),
     }
 }
 
@@ -1005,8 +970,9 @@ mod tests {
         );
         match decision {
             ConfirmationDecision::NeedsConfirmation { reason } => {
+                // Stage-2 baseline: the `ConfirmPolicy::OnRead` text
+                // names the tool; the read path is no longer echoed.
                 assert!(reason.contains("local_read_file"));
-                assert!(reason.contains("src/main.rs"));
             }
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
@@ -1264,7 +1230,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn write_requires_confirmation_with_capped_preview() {
+        async fn write_requires_confirmation() {
             let fx = fixture();
             let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
             let decision = agent.requires_confirmation(
@@ -1277,9 +1243,10 @@ mod tests {
             );
             match decision {
                 ConfirmationDecision::NeedsConfirmation { reason } => {
+                    // Stage-2 baseline: the `ConfirmPolicy::OnWrite`
+                    // text names the tool; the content preview is no
+                    // longer echoed into the reason.
                     assert!(reason.contains("local_write_file"));
-                    assert!(reason.contains("src/new.rs"));
-                    assert!(reason.contains("abc"));
                 }
                 other => panic!("expected NeedsConfirmation, got {other:?}"),
             }
@@ -1569,10 +1536,10 @@ mod tests {
             );
             match decision {
                 ConfirmationDecision::NeedsConfirmation { reason } => {
+                    // Stage-2 baseline: the `ConfirmPolicy::OnWrite`
+                    // text names the tool; the old/new previews are no
+                    // longer echoed into the reason.
                     assert!(reason.contains("local_edit_file"));
-                    assert!(reason.contains("src/main.rs"));
-                    assert!(reason.contains("hello"));
-                    assert!(reason.contains("bye"));
                 }
                 other => panic!("expected NeedsConfirmation, got {other:?}"),
             }

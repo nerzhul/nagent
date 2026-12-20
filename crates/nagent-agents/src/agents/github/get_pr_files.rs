@@ -27,7 +27,7 @@ crate::agents::agent_descriptor!(
     GetPrFilesAgent,
     "github_get_pr_files",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(GetPrFilesAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

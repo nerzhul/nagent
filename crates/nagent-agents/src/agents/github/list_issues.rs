@@ -63,7 +63,7 @@ crate::agents::agent_descriptor!(
     ListIssuesAgent,
     "github_list_issues",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListIssuesAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

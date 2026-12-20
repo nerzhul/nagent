@@ -118,7 +118,7 @@ crate::agents::agent_descriptor!(
     WikipediaAgent,
     "wikipedia",
     "wikipedia-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(WikipediaAgent::with_shared_pool(
             pool.public(),
             cfgs.wikipedia.clone(),

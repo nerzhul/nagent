@@ -19,10 +19,7 @@ use serde_json::{Value, json};
 
 use super::sandbox::glob_match;
 use super::walk::{self, WalkItem};
-use super::{
-    LocalFs, confirm_reason, display_root, ok, parse_common, resolve_root_arg,
-    root_param_description,
-};
+use super::{LocalFs, ok, parse_common, resolve_root_arg, root_param_description};
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -56,7 +53,7 @@ crate::agents::agent_descriptor!(
     FindFileAgent,
     "local_find",
     "local-fs-agent",
-    |cfgs, _pool| {
+    confirm: OnRead, |cfgs, _pool| {
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
             return Err(
                         "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
@@ -119,10 +116,8 @@ impl Agent for FindFileAgent {
         true
     }
 
-    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
-        let pattern = args.get("pattern").and_then(|v| v.as_str());
-        confirm_reason(self.name(), &root, pattern)
+    fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

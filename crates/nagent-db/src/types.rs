@@ -156,6 +156,21 @@ impl NewAuthEvent {
     }
 }
 
+/// One row of the `auth_events` table: an append-only audit trail
+/// entry. Mirrors the schema verbatim; the row carries event names,
+/// providers and timestamps — never credentials (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct AuthEventRow {
+    pub id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub kind: String,
+    pub provider: String,
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+    pub target_service: Option<String>,
+    pub occurred_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserCredentialRow {
     pub nonce: Vec<u8>,

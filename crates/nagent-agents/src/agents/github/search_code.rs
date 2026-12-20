@@ -32,7 +32,7 @@ crate::agents::agent_descriptor!(
     SearchCodeAgent,
     "github_search_code",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(SearchCodeAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

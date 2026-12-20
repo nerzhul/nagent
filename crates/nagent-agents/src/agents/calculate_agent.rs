@@ -93,7 +93,7 @@ crate::agents::agent_descriptor!(
     CalculateAgent,
     "calculate",
     "calculate-agent",
-    |cfgs, _pool| {
+    confirm: Never, |cfgs, _pool| {
         Ok(Box::new(CalculateAgent::from_config(
             cfgs.calculate.clone(),
         )))
@@ -130,12 +130,7 @@ impl Agent for CalculateAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Pure arithmetic on a sandboxed expression parser. The
-        // deny-list in `validate_expression` already rejects I/O,
-        // variable binding, and unknown identifiers; gating every
-        // "combien font 15% de 87,50" round behind an approval
-        // prompt would be pure friction.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {

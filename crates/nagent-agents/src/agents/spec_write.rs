@@ -60,7 +60,7 @@ crate::agents::agent_descriptor!(
     "spec_write",
     "spec-write-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: Never, |cfgs, _pool| {
         // Same fail-closed posture as `local_git_worktree`: spec
         // documents live inside the session's chat worktree, so the
         // tool is meaningless without the sandboxes subsystem. The
@@ -173,13 +173,7 @@ impl Agent for SpecWriteAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Governed session-artifact write:
-        // one server-built path inside the session's own worktree, the
-        // stage machine + approved-section lock enforced server-side,
-        // no egress, no secrets, never commits or pushes. Same D5
-        // posture as `todo_write` — and the human gate downstream is
-        // the actual control point.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

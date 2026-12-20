@@ -98,7 +98,7 @@ crate::agents::agent_descriptor!(
     ListWorkflowRunsAgent,
     "github_list_workflow_runs",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListWorkflowRunsAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

@@ -355,6 +355,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_skills(state.clone()))
             .merge(mount_link_preview(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
+            .merge(mount_audit())
             .merge(mount_prompt_presets())
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
@@ -576,6 +577,16 @@ fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// is set.
 fn mount_tool_permissions(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::tool_permissions::routes::build_tool_permissions_router(state)
+}
+
+/// Unified audit center (X12) — `GET /api/audit*` read-only
+/// observability over auth events, webhook deliveries, runs,
+/// approvals and tool grants. Same mounting contract as
+/// `mount_tool_permissions`: only fires inside the `auth.enabled`
+/// block, so the protected subtree's `RequireAuth` + CSRF middleware
+/// applies automatically.
+fn mount_audit() -> Router<Arc<AppState>> {
+    crate::audit::routes::build_audit_router()
 }
 
 /// Blueprints + tasks — `/api/blueprints*`, `/api/tasks*` (plan

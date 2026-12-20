@@ -57,7 +57,7 @@ crate::agents::agent_descriptor!(
     DateTimeAgent,
     "get_datetime",
     "datetime-agent",
-    |cfgs, _pool| { Ok(Box::new(DateTimeAgent::from_config(cfgs.datetime.clone(),))) }
+    confirm: Never, |cfgs, _pool| { Ok(Box::new(DateTimeAgent::from_config(cfgs.datetime.clone(),))) }
 );
 
 #[async_trait]
@@ -88,11 +88,7 @@ impl Agent for DateTimeAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Reading the clock is read-only and side-effect-free; the
-        // tool loop's default-deny gate would otherwise force a
-        // click on every "quelle heure est-il ?" round, which is
-        // pure friction.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {

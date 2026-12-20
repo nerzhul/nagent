@@ -79,7 +79,7 @@ crate::agents::agent_descriptor!(
     UpdateEventAgent,
     "caldav_update_event",
     "caldav-agent",
-    |cfgs, _pool| { Ok(Box::new(UpdateEventAgent::new(cfgs.caldav.clone(),))) }
+    confirm: OnWrite, |cfgs, _pool| { Ok(Box::new(UpdateEventAgent::new(cfgs.caldav.clone(),))) }
 );
 
 #[async_trait]
@@ -134,19 +134,7 @@ impl Agent for UpdateEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate — same
-        // posture as `caldav_create_event`: a write to the
-        // user's calendar always surfaces the inline approval
-        // card; only the session override skips it.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` is a write tool that modifies an existing VEVENT in the user's \
-                 CalDAV calendar. The user must explicitly confirm the update in chat before \
-                 this call runs. Wait for the user to click \"Autoriser\" in the chat UI; the \
-                 tool will execute on their next message and you will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

@@ -26,7 +26,7 @@ crate::agents::agent_descriptor!(
     GetCommitAgent,
     "github_get_commit",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(GetCommitAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

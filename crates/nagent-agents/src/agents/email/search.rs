@@ -43,7 +43,7 @@ impl SearchAgent {
     }
 }
 
-crate::agents::agent_descriptor!(SearchAgent, "email_search", "email-agent", |cfgs, _pool| {
+crate::agents::agent_descriptor!(SearchAgent, "email_search", "email-agent", confirm: OnRead, |cfgs, _pool| {
     Ok(Box::new(SearchAgent::new(
         std::sync::Arc::new(cfgs.email.clone()),
         None,
@@ -108,23 +108,7 @@ impl Agent for SearchAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate. See
-        // `email_list_inbox::requires_confirmation` for the
-        // rationale: the previous two-step pattern is closed,
-        // every call must require a fresh user click. The
-        // session-override button on the approval card is the
-        // only click-skip path; the bypass lives in the tool
-        // loop, not here.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` runs an IMAP SEARCH against the user's mailbox. The matched \
-                 subjects and senders are sensitive. The user must explicitly confirm the \
-                 read in chat before this call runs. Wait for the user to click \
-                 \"Autoriser\" in the chat UI; the tool will execute on their next message \
-                 and you will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

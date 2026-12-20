@@ -55,7 +55,7 @@ impl SendAgent {
 }
 
 // `email_send` output policy: the "ok" envelope does not surface PII.
-crate::agents::agent_descriptor!(SendAgent, "email_send", "email-agent", untrusted: false, |cfgs, _pool| {
+crate::agents::agent_descriptor!(SendAgent, "email_send", "email-agent", untrusted: false, confirm: Always, |cfgs, _pool| {
     // SMTP-side agent: thread the SMTP allow-list.
     // The split from the IMAP list keeps an operator
     // who only allows read access from a personal
@@ -136,24 +136,7 @@ impl Agent for SendAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strictest tool in the registry. The inline approval
-        // card fires on every invocation. The per-session
-        // "Toujours pour cette session" override is intentionally
-        // **not** honoured for this tool — see
-        // [`SendAgent::allow_session_override`] for the
-        // enforcement surface. The tool
-        // loop checks this flag before consulting the session
-        // override set so `email_send` keeps the always-ask pin
-        // even after the user clicked "Toujours pour cette
-        // session" on a previous card.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` sends a real email through the user's mailbox. The user must \
-                 explicitly confirm each send in chat — there is no per-session `Always \
-                 allow` for this tool.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn allow_session_override(&self) -> bool {

@@ -46,7 +46,7 @@ crate::agents::agent_descriptor!(
     GetMessageAgent,
     "email_get_message",
     "email-agent",
-    |cfgs, _pool| {
+    confirm: OnRead, |cfgs, _pool| {
         Ok(Box::new(GetMessageAgent::new(
             std::sync::Arc::new(cfgs.email.clone()),
             None,
@@ -100,24 +100,7 @@ impl Agent for GetMessageAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate. The
-        // previous two-step pattern (first call refuses,
-        // second runs) was the LLM-mediated bypass the user
-        // wants closed — every call must require a fresh
-        // user click. The session-override button on the
-        // approval card remains the only click-skip path;
-        // that bypass lives in the tool loop's `force_allow`
-        // check, not here.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` reads one message from the user's IMAP mailbox. The body is \
-                 sensitive (full message text). The user must explicitly confirm the read \
-                 in chat before this call runs. Wait for the user to click \"Autoriser\" \
-                 in the chat UI; the tool will execute on their next message and you \
-                 will see its result then.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

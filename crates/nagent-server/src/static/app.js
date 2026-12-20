@@ -4,7 +4,7 @@ import { lsRef } from "/static/vue-support.js";
 import { transcriptView } from "/static/transcript-view.js";
 import { setVersions, refreshAuthFromGlobal } from "/static/store.js";
 
-const __nagentSelfFrontendVersion = "8b3d002b5213ed13";
+const __nagentSelfFrontendVersion = "4cc349c33fd8e456";
 
 const $ = (id) => document.getElementById(id);
 const recordBtn   = $("record-btn");

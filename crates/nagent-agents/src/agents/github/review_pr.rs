@@ -34,7 +34,7 @@ crate::agents::agent_descriptor!(
     ReviewPrAgent,
     "github_review_pr",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ReviewPrAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

@@ -101,20 +101,6 @@ where
     Ok(encoded)
 }
 
-/// Shared confirmation reason for every `shortcut_*` tool. The
-/// reason names the tool so the approval card is specific.
-pub(crate) fn confirm_reason(tool: &str) -> ConfirmationDecision {
-    ConfirmationDecision::NeedsConfirmation {
-        reason: format!(
-            "`{tool}` reads the user's Shortcut (app.shortcut.com) workspace through the \
-             Shortcut API with their API token. The user must explicitly confirm in chat \
-             before this call runs. Wait for the user to click \"Autoriser\" in the chat \
-             UI; the tool will execute on their next message and you will see its result \
-             then.",
-        ),
-    }
-}
-
 /// Confirmation reason for write tools (`shortcut_create_story`).
 /// Names the story being created so the approval card is specific.
 pub(crate) fn confirm_reason_write(tool: &str, summary: &str) -> ConfirmationDecision {

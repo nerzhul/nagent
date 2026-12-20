@@ -82,7 +82,7 @@ crate::agents::agent_descriptor!(
     "load_skill",
     "skills-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: Never, |cfgs, _pool| {
         if !cfgs.skills.enabled {
             return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
         }
@@ -94,7 +94,7 @@ crate::agents::agent_descriptor!(
     SaveSkillAgent,
     "save_skill",
     "skills-agent",
-    |cfgs, _pool| {
+    confirm: Always, |cfgs, _pool| {
         if !cfgs.skills.enabled {
             return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
         }
@@ -160,7 +160,7 @@ impl Agent for LoadSkillAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {
@@ -278,11 +278,7 @@ impl Agent for SaveSkillAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::NeedsConfirmation {
-            reason: "save_skill persists a skill the model wants to store; the approval \
-                     card shows name + description + body for review"
-                .into(),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn allow_session_override(&self) -> bool {

@@ -251,3 +251,177 @@ fn skills_descriptors_build_only_when_subsystem_enabled() {
         }
     }
 }
+
+/// Stage 2: the descriptor's declared `confirm` policy and the built
+/// agent's enforcement must never drift — the declaration site is the
+/// reviewable policy surface, the enforcement is the trait method.
+///
+/// `OnArgs` agents are argument-aware (allowlist, argv, tool
+/// annotations): their decision depends on the call, so the drift
+/// check only pins the declarative policies. A descriptor flipped to
+/// `Never` while its agent still asks (or the reverse) trips this
+/// test.
+#[test]
+fn confirm_policy_declaration_matches_enforcement() {
+    #[cfg_attr(not(feature = "local-fs-agent"), allow(unused_mut))]
+    let mut cfgs = AgentConfigs::default();
+    #[cfg(feature = "local-fs-agent")]
+    {
+        cfgs.local_fs.allowed_roots = vec![std::env::temp_dir()];
+    }
+    #[cfg(feature = "stock-agent")]
+    {
+        cfgs.stock.api_key = "descriptor-table-test-key".to_string();
+    }
+    #[cfg(feature = "spec-write-agent")]
+    {
+        cfgs.sandboxes.sandbox_enabled = true;
+    }
+    let pool = EgressPool::new();
+    let dummy_ctx = UserContext::for_tests(Uuid::nil(), crate::ServiceRegistry::empty().into_arc());
+    for d in AGENT_DESCRIPTORS {
+        let agent = (d.build)(&cfgs, &pool)
+            .unwrap_or_else(|e| panic!("descriptor {} build() failed: {e}", d.id));
+        let decision = agent.requires_confirmation(&dummy_ctx, &Value::Null);
+        match d.confirm {
+            ConfirmPolicy::Never => assert!(
+                decision.is_allowed(),
+                "descriptor {} declares confirm=never but the built agent \
+                 requires confirmation: {decision:?}",
+                d.id
+            ),
+            ConfirmPolicy::Always | ConfirmPolicy::OnRead | ConfirmPolicy::OnWrite => {
+                assert!(
+                    matches!(decision, ConfirmationDecision::NeedsConfirmation { .. }),
+                    "descriptor {} declares confirm={:?} but the built agent \
+                     allows the call without confirmation: {decision:?}",
+                    d.id,
+                    d.confirm
+                );
+            }
+            ConfirmPolicy::OnArgs => {
+                // Argument-aware: any posture is valid for a fixed
+                // argument set; the declaration documents the intent.
+            }
+        }
+    }
+}
+
+/// The `ConfirmPolicy` wire format: snake_case strings (surfaced by
+/// `GET /v1/agents` as `confirm_policy`) and a matching `as_str`.
+#[test]
+fn confirm_policy_wire_format() {
+    let cases = [
+        (ConfirmPolicy::Never, "never"),
+        (ConfirmPolicy::Always, "always"),
+        (ConfirmPolicy::OnRead, "on_read"),
+        (ConfirmPolicy::OnWrite, "on_write"),
+        (ConfirmPolicy::OnArgs, "on_args"),
+    ];
+    for (policy, wire) in cases {
+        assert_eq!(policy.as_str(), wire);
+        let json = serde_json::to_string(&policy).unwrap();
+        assert_eq!(json, format!("\"{wire}\""));
+        let back: ConfirmPolicy = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, policy);
+    }
+}
+
+/// [`baseline_confirmation`] maps every declarative policy to the
+/// decision the enforcement test above pins.
+#[test]
+fn baseline_confirmation_maps_each_policy() {
+    assert!(baseline_confirmation(ConfirmPolicy::Never, "demo").is_allowed());
+    for policy in [
+        ConfirmPolicy::Always,
+        ConfirmPolicy::OnRead,
+        ConfirmPolicy::OnWrite,
+    ] {
+        match baseline_confirmation(policy, "demo") {
+            ConfirmationDecision::NeedsConfirmation { reason } => {
+                assert!(reason.contains("demo"), "reason names the agent: {reason}");
+            }
+            ConfirmationDecision::Allow => {
+                panic!("{policy:?} must require confirmation, got Allow")
+            }
+        }
+    }
+    // `OnArgs` is the argument-aware posture: the baseline is a
+    // fixed default-deny marker (the agent's custom impl refines on
+    // top), not an agent-specific reason.
+    match baseline_confirmation(ConfirmPolicy::OnArgs, "demo") {
+        ConfirmationDecision::NeedsConfirmation { reason } => {
+            assert!(reason.contains("default-deny"), "got {reason}");
+        }
+        ConfirmationDecision::Allow => panic!("OnArgs baseline must require confirmation"),
+    }
+}
+
+/// Stage-2 probe agents: one per macro arm, used to pin the
+/// `confirm:` clause parsing and the `OnArgs` default.
+struct PolicyProbeAgent;
+
+#[async_trait::async_trait]
+impl Agent for PolicyProbeAgent {
+    fn name(&self) -> &str {
+        "policy_probe"
+    }
+    fn description(&self) -> &str {
+        "test stub"
+    }
+    fn parameters_schema(&self) -> Value {
+        serde_json::json!({"type": "object", "properties": {}})
+    }
+    async fn invoke(&self, _ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
+        Ok("{}".into())
+    }
+}
+
+// Default arm: no `confirm:` clause → `OnArgs` (the safest default,
+// preserving the pre-stage-2 custom impls).
+crate::agents::agent_descriptor!(
+    PolicyProbeAgent,
+    "policy_probe",
+    "test-feature",
+    |_cfgs, _pool| { Ok(Box::new(PolicyProbeAgent)) }
+);
+
+// Explicit `confirm:` clause, no `untrusted:` clause.
+crate::agents::agent_descriptor!(
+    PolicyProbeAgent,
+    DESCRIPTOR_EXPLICIT,
+    "policy_probe_explicit",
+    "test-feature",
+    confirm: Never,
+    |_cfgs, _pool| { Ok(Box::new(PolicyProbeAgent)) }
+);
+
+// Both clauses: `untrusted:` and `confirm:`.
+crate::agents::agent_descriptor!(
+    PolicyProbeAgent,
+    DESCRIPTOR_BOTH,
+    "policy_probe_both",
+    "test-feature",
+    untrusted: false,
+    confirm: OnRead,
+    |_cfgs, _pool| { Ok(Box::new(PolicyProbeAgent)) }
+);
+
+#[test]
+fn agent_descriptor_macro_confirm_clause() {
+    // Read the consts through locals: asserting directly on a const
+    // field trips `clippy::assertions_on_constants`.
+    let default_desc = PolicyProbeAgent::DESCRIPTOR;
+    let explicit_desc = PolicyProbeAgent::DESCRIPTOR_EXPLICIT;
+    let both_desc = PolicyProbeAgent::DESCRIPTOR_BOTH;
+    assert_eq!(
+        default_desc.confirm,
+        ConfirmPolicy::OnArgs,
+        "the default arm must declare OnArgs"
+    );
+    assert!(default_desc.untrusted_output);
+    assert_eq!(explicit_desc.confirm, ConfirmPolicy::Never);
+    assert!(explicit_desc.untrusted_output);
+    assert_eq!(both_desc.confirm, ConfirmPolicy::OnRead);
+    assert!(!both_desc.untrusted_output);
+}

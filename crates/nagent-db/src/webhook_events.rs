@@ -204,6 +204,24 @@ impl WebhookEvents {
             WebhookEvents::Postgres(p) => p.get_by_run(run_id).await,
         }
     }
+
+    /// List webhook deliveries for a user, newest first, capped at
+    /// `limit`. Optional `status` filter (exact match on
+    /// `pending` / `processing` / `processed` / `failed` /
+    /// `ignored`). Every query is scoped on `user_id`: rows with no
+    /// resolved owner (`user_id IS NULL`) and foreign users' rows are
+    /// never returned (X12 audit center).
+    pub async fn list_for_user(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        status: Option<&str>,
+    ) -> Result<Vec<WebhookEventRow>, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.list_for_user(user_id, limit, status).await,
+            WebhookEvents::Postgres(p) => p.list_for_user(user_id, limit, status).await,
+        }
+    }
 }
 
 pub(crate) mod sqlite {
@@ -363,6 +381,29 @@ pub(crate) mod sqlite {
             .await?;
             row.as_ref().map(row_to_webhook_sqlite).transpose()
         }
+
+        pub async fn list_for_user(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+            status: Option<&str>,
+        ) -> Result<Vec<WebhookEventRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id \
+                 FROM webhook_events \
+                 WHERE user_id = ? \
+                   AND (? IS NULL OR status = ?) \
+                 ORDER BY received_at DESC, id DESC \
+                 LIMIT ?",
+            )
+            .bind(user_id.to_string())
+            .bind(status)
+            .bind(status)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_webhook_sqlite).collect()
+        }
     }
 }
 
@@ -518,6 +559,28 @@ pub(crate) mod postgres {
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_webhook_pg).transpose()
+        }
+
+        pub async fn list_for_user(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+            status: Option<&str>,
+        ) -> Result<Vec<WebhookEventRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id \
+                 FROM webhook_events \
+                 WHERE user_id = $1 \
+                   AND ($2::text IS NULL OR status = $2) \
+                 ORDER BY received_at DESC, id DESC \
+                 LIMIT $3",
+            )
+            .bind(user_id)
+            .bind(status)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_webhook_pg).collect()
         }
     }
 }

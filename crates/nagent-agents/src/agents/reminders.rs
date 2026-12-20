@@ -177,7 +177,7 @@ crate::agents::agent_descriptor!(
     "reminder_set",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ReminderSetAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ReminderSetAgent::new())) }
 );
 
 #[async_trait]
@@ -221,10 +221,7 @@ impl Agent for ReminderSetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // See the module docs: ephemeral + reversible + user-originated
-        // + server-side caps. An approval click per "remind me" would
-        // break the assistant expectation.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -262,7 +259,7 @@ crate::agents::agent_descriptor!(
     "reminder_list",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ReminderListAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ReminderListAgent::new())) }
 );
 
 #[async_trait]
@@ -295,8 +292,7 @@ impl Agent for ReminderListAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Read-only listing of the user's own reminders.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -341,7 +337,7 @@ crate::agents::agent_descriptor!(
     "reminder_cancel",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(ReminderCancelAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(ReminderCancelAgent::new())) }
 );
 
 #[async_trait]
@@ -375,10 +371,7 @@ impl Agent for ReminderCancelAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Cancelling a reminder is destructive only in the trivial
-        // sense — the user can set it again in one message. Gating it
-        // would punish the common "never mind, cancel that" flow.
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -418,7 +411,7 @@ crate::agents::agent_descriptor!(
     "timer_set",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(TimerSetAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(TimerSetAgent::new())) }
 );
 
 #[async_trait]
@@ -459,9 +452,7 @@ impl Agent for TimerSetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Same rationale as `reminder_set`, plus timers are the more
-        // ephemeral of the two (in-memory, restart-dropped).
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -499,7 +490,7 @@ crate::agents::agent_descriptor!(
     "timer_list",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(TimerListAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(TimerListAgent::new())) }
 );
 
 #[async_trait]
@@ -526,7 +517,7 @@ impl Agent for TimerListAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
@@ -568,7 +559,7 @@ crate::agents::agent_descriptor!(
     "timer_cancel",
     "reminders-agent",
     untrusted: false,
-    |_cfgs, _pool| { Ok(Box::new(TimerCancelAgent::new())) }
+    confirm: Never, |_cfgs, _pool| { Ok(Box::new(TimerCancelAgent::new())) }
 );
 
 #[async_trait]
@@ -601,7 +592,7 @@ impl Agent for TimerCancelAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        ConfirmationDecision::Allow
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

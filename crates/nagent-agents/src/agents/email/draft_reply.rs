@@ -63,7 +63,7 @@ impl DraftReplyAgent {
 // `email_draft_reply` output policy: the "ok" envelope echoes only
 // the folder / recipient / subject the caller supplied plus the
 // draft UID — no remote content crosses the fence boundary.
-crate::agents::agent_descriptor!(DraftReplyAgent, "email_draft_reply", "email-agent", untrusted: false, |cfgs, _pool| {
+crate::agents::agent_descriptor!(DraftReplyAgent, "email_draft_reply", "email-agent", untrusted: false, confirm: OnWrite, |cfgs, _pool| {
     // IMAP-side agent: thread the IMAP allow-list — drafts go
     // through IMAP `APPEND`, never through SMTP.
     Ok(Box::new(DraftReplyAgent::new(
@@ -140,21 +140,7 @@ impl Agent for DraftReplyAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Saving a draft mutates the user's mailbox (it adds a
-        // message to the Drafts folder), so the inline approval
-        // card fires. Unlike `email_send`, the per-session
-        // "Always allow" override stays wired: a draft is
-        // reversible (the user can delete it from their mail
-        // client), a send is not.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` saves a draft in the user's IMAP mailbox. Draft contents are \
-                 private and the folder is mutated, so the user must confirm in chat before \
-                 this call runs. The draft is never sent — the user reviews and sends it \
-                 manually from their mail client.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

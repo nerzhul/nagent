@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
-use super::{cap_text, confirm_reason, label_names, parse_id, run};
+use super::{cap_text, label_names, parse_id, run};
 use crate::agents::{Agent, AgentError, UserContext};
 
 pub struct GetEpicAgent {
@@ -22,7 +22,7 @@ crate::agents::agent_descriptor!(
     GetEpicAgent,
     "shortcut_get_epic",
     "shortcut-agent",
-    |cfgs, pool| {
+    confirm: OnRead, |cfgs, pool| {
         Ok(Box::new(GetEpicAgent::new(
             crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
         )))
@@ -72,7 +72,7 @@ impl Agent for GetEpicAgent {
         _ctx: &UserContext,
         _args: &Value,
     ) -> crate::agents::ConfirmationDecision {
-        confirm_reason(self.name())
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {

@@ -75,6 +75,14 @@
 
 * { box-sizing: border-box; }
 
+/* The `hidden` attribute must beat every author `display` rule: the
+   UA stylesheet's `[hidden] { display: none }` loses to any author
+   rule that sets `display` (e.g. `.memory-pager { display: flex }`),
+   which silently un-hides elements the JS hides via `el.hidden`.
+   `!important` is the only reliable override — scoped per-class
+   patches cannot cover every rule that sets `display`. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   padding: 0;
@@ -4867,6 +4875,54 @@ select, input[type="checkbox"] {
   font-size: 0.8rem;
   line-height: 1.45;
   color: var(--fg-mute);
+}
+
+.audit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.9rem;
+}
+.audit-tab {
+  font-size: 0.82rem;
+  padding: 0.3rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--fg-mute);
+  cursor: pointer;
+}
+.audit-tab[aria-selected="true"] {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: var(--bg);
+}
+.audit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+.audit-panel h4 {
+  margin: 0 0 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted, var(--fg-mute));
+}
+.audit-table-wrap {
+  overflow-x: auto;
+}
+.audit-empty {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-mute);
+}
+.audit-count {
+  margin: 0;
+  font-size: 0.88rem;
 }
 
 .mcp-server-add-form {

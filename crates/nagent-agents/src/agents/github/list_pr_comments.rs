@@ -30,7 +30,7 @@ crate::agents::agent_descriptor!(
     ListPrCommentsAgent,
     "github_list_pr_comments",
     "github-agent",
-    |cfgs, pool| {
+    confirm: OnArgs, |cfgs, pool| {
         Ok(Box::new(ListPrCommentsAgent::new(
             crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
         )))

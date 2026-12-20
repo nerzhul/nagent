@@ -538,7 +538,7 @@ crate::agents::agent_descriptor!(
     ExecAgent,
     "local_exec",
     "local-exec-agent",
-    |cfgs, _pool| {
+    confirm: OnArgs, |cfgs, _pool| {
         // same relaxed gating as the fs
         // tools — with [sandboxes] on, exec works inside an
         // active sandbox even with empty allowed_roots.

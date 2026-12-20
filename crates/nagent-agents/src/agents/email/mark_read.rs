@@ -49,7 +49,7 @@ crate::agents::agent_descriptor!(
     "email_mark_read",
     "email-agent",
     untrusted: false,
-    |cfgs, _pool| {
+    confirm: OnWrite, |cfgs, _pool| {
         Ok(Box::new(MarkReadAgent::new(
             std::sync::Arc::new(cfgs.email.clone()),
             None,
@@ -107,21 +107,7 @@ impl Agent for MarkReadAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Flag-set operations on a third-party mailbox: gate
-        // with the inline approval card. The LLM tool loop
-        // already implements the session-override
-        // ("Always allow ...") for any agent whose decision
-        // is `NeedsConfirmation { .. }`, so a user who clicks
-        // "Always allow `email_mark_read`" once skips the
-        // gate for the rest of the session. This is the same
-        // posture as `caldav_create_event`.
-        ConfirmationDecision::NeedsConfirmation {
-            reason: format!(
-                "`{name}` mutates the user's IMAP mailbox (it sets or clears the `\\Seen` \
-                 flag on one message). The user must confirm in chat before this call runs.",
-                name = self.name(),
-            ),
-        }
+        crate::agents::baseline_confirmation(Self::DESCRIPTOR.confirm, self.name())
     }
 
     fn untrusted_output(&self) -> bool {
