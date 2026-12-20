@@ -79,14 +79,18 @@ topology).
   `github_create_pr`); the agent never approves, merges or pushes
   (invariants §6).
 - **HL13 — ask-your-metrics copilot** (M–L). Natural-language
-  questions over the operator's own observability stack: the agent
+  questions over each user's OWN observability stack: endpoints are
+  per-user config (Settings → Integrations, same pattern as GitHub
+  accounts / per-user MCP servers), never operator config. The agent
   translates to PromQL/LogQL and queries **Prometheus /
-  VictoriaMetrics** through the egress-allowlisted fetch path, then
-  correlates answers with deploys (GitHub). Requires **mTLS
-  client-certificate support**: client cert/key stored in the
-  credentials vault and presented per host, CA pinned in config —
-  homelab metrics endpoints are frequently mTLS-protected. Open
-  decision §7-13.
+  VictoriaMetrics** through the egress-allowlisted fetch path
+  (operator keep only the egress policy: allowlist, fail-closed like
+  MCP), then correlates answers with deploys (GitHub). Requires
+  **mTLS client-certificate support**: client cert/key stored
+  AES-256-GCM encrypted in the per-user credentials vault and
+  presented per endpoint — homelab metrics endpoints are frequently
+  mTLS-protected. Decision §7-13 resolved: per-user vault. Plan:
+  `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md`.
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -220,9 +224,9 @@ first, consumer breadth last. P0 = start now.
 | --- | --- | --- | --- | --- |
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
 | 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
-| 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8 |
-| 4 | **Settings breadcrumbs / deep-links** | §3.1 | S–M | Quick win: hash becomes the source of truth — reload and shared links restore the right settings section + sub-tab |
-| 5 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL/LogQL over the operator's own stack; mTLS client certs via the credentials vault |
+| 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8. Plan: `plans/1797801256362-implementation-hl12-pre-merge-pr-review.md` |
+| 4 | **Settings breadcrumbs / deep-links** | §3.1 | S–M | Quick win: hash becomes the source of truth — reload and shared links restore the right settings section + sub-tab. Plan: `plans/1797801256363-implementation-settings-breadcrumbs-deep-links.md` |
+| 5 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL over each user's OWN endpoints (per-user vault config, Settings → Integrations); operator keeps egress policy only; mTLS client certs in the per-user vault. Plan: `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md` |
 | 6 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
 | 7 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
 | 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
@@ -308,6 +312,8 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 11. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
 12. A "quiet hours" window where only urgent reminders fire?
-13. Metrics mTLS (HL13): client cert/key in the per-user credentials
-    vault (recommended — per-user rotation, same redaction rules) vs
-    operator config file?
+13. Metrics mTLS (HL13): RESOLVED — endpoints are per-user config
+    (Settings → Integrations, vault-blob pattern like GitHub
+    accounts); client cert/key in the per-user credentials vault
+    (per-user rotation, same redaction rules); the operator config
+    keeps only egress policy (allowlist, fail-closed like MCP).
