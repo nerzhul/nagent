@@ -2399,8 +2399,17 @@ async fn router_js_served_and_wires_hashchange() {
         "router.js no longer special-cases the `#/settings/<section>` route — deep links into a settings section would break."
     );
     assert!(
-        body.contains("mode === \"settings\" || mode === \"discussion\""),
+        body.contains("mode === \"discussion\""),
         "router.js no longer maps `#/discussion/<session-id>` — refreshing a chat would lose the session deep link."
+    );
+    assert!(
+        body.contains("subtab: parts[2] || \"\"")
+            && body.contains("\"/\" + section + \"/\" + subtab"),
+        "router.js lost the settings sub-tab hash segment (`#/settings/<section>/<subtab>`) — settings sub-tabs would no longer be deep-linkable or survive a reload."
+    );
+    assert!(
+        body.contains("go(mode, section, subtab)"),
+        "router.js `router.go` no longer accepts the sub-tab argument — tabbed settings components could not write the active sub-tab into the hash."
     );
     assert!(
         body.contains("export const router") && body.contains("export function onRoute"),
@@ -2483,6 +2492,56 @@ async fn mode_js_defaults_to_welcome_and_mirrors_hash() {
     assert!(
         body.contains("dashboardflags"),
         "mode.js no longer dispatches `dashboardflags` — the welcome widgets would not refresh when a dashboard tab is enabled/disabled."
+    );
+    assert!(
+        body.contains("nagent.settings.subtab") && body.contains("function showSettingsSubtab("),
+        "mode.js lost the settings sub-tab persistence and hash sync — `#/settings/<section>/<subtab>` links would no longer restore the sub-tab on reload."
+    );
+    assert!(
+        body.contains("detail: { section: target, subtab: activeSubtab }"),
+        "mode.js no longer publishes the active sub-tab in the `settingssectionchange` detail — tabbed settings components could not restore their tab from the hash."
+    );
+    assert!(
+        body.contains("lastDispatched"),
+        "mode.js no longer tracks the dispatched hash route — boot/rebind would overwrite a deep-linked mode/section/sub-tab with the stored values."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tabbed_settings_components_sync_subtab_with_hash() {
+    // The two tabbed settings sections (memory, audit) must keep their
+    // sub-tab in the URL hash: both derive the initial tab from
+    // `parseHash()` and both write the tab back through
+    // `mode.showSettingsSubtab`, so a reload or a shared link lands on
+    // the same tab.
+    let base = serve_once().await;
+    let memory = reqwest::get(format!("{base}/static/settings-memory.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        memory.contains("parseHash") && memory.contains("mode.showSettingsSubtab(tab)"),
+        "settings-memory.js no longer syncs the personal/projects sub-tab with the hash — `#/settings/memory/projects` links would lose the tab on reload."
+    );
+    assert!(
+        memory.contains("detail.section !== \"memory\"") && memory.contains("detail.subtab"),
+        "settings-memory.js no longer reacts to `settingssectionchange` with the sub-tab detail — the memory tab could not be restored from the hash."
+    );
+    let audit = reqwest::get(format!("{base}/static/settings-audit.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        audit.contains("initialAuditTab") && audit.contains("AUDIT_TABS"),
+        "settings-audit.js no longer derives its initial tab from the hash sub-tab — `#/settings/audit/runs` links would land on the overview tab."
+    );
+    assert!(
+        audit.contains("mode.showSettingsSubtab(tab)"),
+        "settings-audit.js no longer writes the active tab into the hash — audit sub-tabs would be lost on reload."
     );
 }
 

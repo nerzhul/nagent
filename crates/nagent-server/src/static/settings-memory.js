@@ -1,6 +1,8 @@
 import { t, onLangChange } from "/static/i18n.js";
 import { showToast } from "/static/vue-support.js";
 import { wireOnce } from "/static/wired.js";
+import { parseHash } from "/static/router.js";
+import { mode } from "/static/mode.js";
 import { newSession, switchToSession } from "/static/chat/sessions.js";
 import {
   PAGE_SIZE,
@@ -86,7 +88,14 @@ function setTab(tab) {
       void loadFamily("projects", true);
     }
   }
+  mode.showSettingsSubtab(tab);
 }
+
+document.addEventListener("settingssectionchange", (e) => {
+  const detail = e.detail || {};
+  if (detail.section !== "memory") return;
+  setTab(detail.subtab === "projects" ? "projects" : "personal");
+});
 
 function closeDetail() {
   state.detail = null;
@@ -469,6 +478,11 @@ function wireMemoryBrowser() {
   wireOnce(root, () => {
     $("memory-tab-personal")?.addEventListener("click", () => setTab("personal"));
     $("memory-tab-projects")?.addEventListener("click", () => setTab("projects"));
+
+    const route = parseHash();
+    if (route.mode === "settings" && route.section === "memory" && route.subtab === "projects") {
+      setTab("projects");
+    }
 
     let personalTimer = null;
     $("memory-personal-q")?.addEventListener("input", () => {

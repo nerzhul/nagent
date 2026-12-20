@@ -111,14 +111,11 @@ the daily loop.
 - Housekeeping: settings search; a UI surface for the shipped
   `x_timeline` agent (CalDAV / email agents and the integrations
   drawer are already shipped).
-- **Settings breadcrumbs / deep-links** (S–M): make the URL hash the
-  single source of truth for navigation state — mode, settings
-  section, and sub-tab (e.g. `#/settings/memory/projects`) — restored
-  on reload and shareable. Today `boot()` applies the localStorage
-  values *after* the router dispatches the hash route, so a reload
-  (or a shared `#/settings/audit` link) lands on the stored section
-  instead of the URL's; sub-tabs (memory personal/projects, audit
-  tabs) live only in component state and are lost on reload.
+- **Shipped**: settings breadcrumbs / deep-links — the URL hash is
+  the single source of truth for navigation state: mode, settings
+  section, and settings sub-tab (e.g. `#/settings/memory/projects`),
+  restored on reload and shareable; localStorage is only the
+  fallback when the hash is empty.
 
 ### 3.2 Integrations breadth
 
@@ -225,18 +222,17 @@ first, consumer breadth last. P0 = start now.
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
 | 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
 | 3 | **HL12 pre-merge PR review** | §2.3 | M | Agent re-reads the diff and drafts review comments on the draft PR (human-gated post); pre-merge complement of HL8. Plan: `plans/1797801256362-implementation-hl12-pre-merge-pr-review.md` |
-| 4 | **Settings breadcrumbs / deep-links** | §3.1 | S–M | Quick win: hash becomes the source of truth — reload and shared links restore the right settings section + sub-tab. Plan: `plans/1797801256363-implementation-settings-breadcrumbs-deep-links.md` |
-| 5 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL over each user's OWN endpoints (per-user vault config, Settings → Integrations); operator keeps egress policy only; mTLS client certs in the per-user vault. Plan: `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md` |
-| 6 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 7 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 9 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 11 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 12 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 13 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
-| 14 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 15 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
+| 4 | **HL13 ask-your-metrics (Prometheus/VictoriaMetrics + mTLS)** | §2.3 | M–L | NL→PromQL over each user's OWN endpoints (per-user vault config, Settings → Integrations); operator keeps egress policy only; mTLS client certs in the per-user vault. Plan: `plans/1797801256364-implementation-hl13-ask-your-metrics-mtls.md` |
+| 5 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 6 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 7 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 8 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 9 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 10 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 11 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 12 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 13 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 14 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).

@@ -1,4 +1,4 @@
-import { router, onRoute, getPendingRoute } from "/static/router.js";
+import { router, onRoute, getPendingRoute, parseHash } from "/static/router.js";
 import { chatRuntime } from "/static/store.js";
 
 const STORAGE_KEY = "nagent.mode";
@@ -26,7 +26,11 @@ const PAIRS = {
 
 const SECTION_DEFAULT = "privacy";
 const SECTION_STORAGE_KEY = "nagent.settings.section";
+const SUBTAB_STORAGE_KEY = "nagent.settings.subtab";
 const SIDEBAR_STORAGE_KEY = "nagent.sidebar.collapsed";
+
+let activeSubtab = "";
+let lastDispatched = null;
 
 function readStoredMode() {
   try {
@@ -60,12 +64,30 @@ function writeStoredSection(section) {
   }
 }
 
+function readStoredSubtab() {
+  try {
+    const v = localStorage.getItem(SUBTAB_STORAGE_KEY);
+    if (v) return v;
+  } catch (_e) {
+  }
+  return "";
+}
+
+function writeStoredSubtab(subtab) {
+  try {
+    localStorage.setItem(SUBTAB_STORAGE_KEY, subtab || "");
+  } catch (_e) {
+  }
+}
+
 function syncHashFromDom() {
   if (getPendingRoute().mode) return;
   const mode = activeMode();
   let section = "";
+  let subtab = "";
   if (mode === "settings") {
     section = activeSettingsSection();
+    subtab = activeSubtab;
   } else if (mode === "discussion") {
     const dep = chatRuntime.deps.activeSessionId;
     section = (dep ? dep() : chatRuntime.currentSessionId) || "";
@@ -74,7 +96,10 @@ function syncHashFromDom() {
       if (parts[0] === "discussion") section = parts[1] || "";
     }
   }
-  const h = "#/" + mode + (section ? "/" + section : "");
+  const h =
+    "#/" + mode +
+    (section ? "/" + section : "") +
+    (mode === "settings" && subtab ? "/" + subtab : "");
   try {
     if (location.hash !== h) {
       history.replaceState(null, "", location.pathname + location.search + h);
@@ -83,7 +108,7 @@ function syncHashFromDom() {
   }
 }
 
-function show(mode, section, { dispatch = true } = {}) {
+function show(mode, section, { dispatch = true, subtab = "" } = {}) {
   const valid = VALID_MODES.has(mode);
   const m = valid ? mode : DEFAULT_MODE;
   if (valid) writeStoredMode(m);
@@ -92,7 +117,8 @@ function show(mode, section, { dispatch = true } = {}) {
   if (m === "settings") {
     const sec = section || readStoredSection();
     writeStoredSection(sec);
-    applySettingsSection(sec, { dispatch });
+    writeStoredSubtab(subtab);
+    applySettingsSection(sec, { dispatch, subtab });
   } else if (m === "discussion" && section) {
     document.dispatchEvent(
       new CustomEvent("nagent:session-switch", { detail: { id: section } }),
@@ -100,7 +126,8 @@ function show(mode, section, { dispatch = true } = {}) {
   }
 }
 
-function applySettingsSection(section, { dispatch = true } = {}) {
+function applySettingsSection(section, { dispatch = true, subtab = "" } = {}) {
+  activeSubtab = subtab || "";
   const target = document.querySelector(
     `.settings-section[data-section-page="${section}"]`,
   ) ? section : SECTION_DEFAULT;
@@ -111,7 +138,7 @@ function applySettingsSection(section, { dispatch = true } = {}) {
   if (dispatch) {
     document.dispatchEvent(
       new CustomEvent("settingssectionchange", {
-        detail: { section: target },
+        detail: { section: target, subtab: activeSubtab },
       }),
     );
   }
@@ -199,8 +226,19 @@ function wireModeButtons() {
 
 function rebind() {
   wireModeButtons();
-  applyMode(activeMode(), { dispatch: false });
-  applySettingsSection(readStoredSection(), { dispatch: false });
+  if (lastDispatched) {
+    applyMode(lastDispatched.mode, { dispatch: false });
+    applySettingsSection(lastDispatched.section || readStoredSection(), {
+      dispatch: false,
+      subtab: lastDispatched.subtab || "",
+    });
+  } else {
+    applyMode(activeMode(), { dispatch: false });
+    applySettingsSection(readStoredSection(), {
+      dispatch: false,
+      subtab: readStoredSubtab(),
+    });
+  }
   const storiesBtn = document.getElementById(PAIRS.stories.btn);
   if (storiesBtn) storiesBtn.hidden = !storiesEnabled;
   const prsBtn = document.getElementById(PAIRS.prs.btn);
@@ -212,21 +250,51 @@ function rebind() {
 }
 
 function boot() {
-  const initial = readStoredMode();
-  applyMode(initial, { dispatch: false });
-  applySettingsSection(readStoredSection(), { dispatch: false });
+  if (lastDispatched) {
+    show(lastDispatched.mode, lastDispatched.section, {
+      dispatch: lastDispatched.mode === "settings",
+      subtab: lastDispatched.subtab || "",
+    });
+  } else {
+    applyMode(readStoredMode(), { dispatch: false });
+    applySettingsSection(readStoredSection(), {
+      dispatch: false,
+      subtab: readStoredSubtab(),
+    });
+  }
   applyStoredSidebarClass();
   wireModeButtons();
 }
 
 function showSettingsSection(section) {
   writeStoredSection(section);
-  applySettingsSection(section);
+  writeStoredSubtab("");
+  applySettingsSection(section, { subtab: "" });
+}
+
+function showSettingsSubtab(subtab) {
+  activeSubtab = subtab || "";
+  writeStoredSubtab(activeSubtab);
+  if (activeMode() !== "settings") return;
+  const route = parseHash();
+  if (route.mode !== "settings" || !route.section) return;
+  const h = "#/settings/" + route.section + (activeSubtab ? "/" + activeSubtab : "");
+  try {
+    if (location.hash !== h) {
+      history.replaceState(null, "", location.pathname + location.search + h);
+    }
+  } catch (_e) {
+  }
 }
 
 onRoute((p, dispatch) => {
-  if (p.mode || dispatch) show(p.mode, p.section, { dispatch: !!dispatch });
-  else syncHashFromDom();
+  if (p.mode || dispatch) {
+    lastDispatched = p.mode ? p : null;
+    show(p.mode, p.section, { dispatch: !!dispatch, subtab: p.subtab || "" });
+  } else {
+    lastDispatched = null;
+    syncHashFromDom();
+  }
 });
 
 document.addEventListener("nagent:settings-nav-mounted", () => {
@@ -311,9 +379,11 @@ function setScheduledEnabled(on) {
 export const mode = {
   current: () => activeMode(),
   settingsSection: () => activeSettingsSection(),
+  settingsSubtab: () => activeSubtab,
   show,
   resyncHash: syncHashFromDom,
   showSettingsSection,
+  showSettingsSubtab,
   setStoriesEnabled,
   storiesEnabled: () => storiesEnabled,
   setPrsEnabled,
