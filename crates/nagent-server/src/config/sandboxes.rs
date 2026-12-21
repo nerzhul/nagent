@@ -45,6 +45,7 @@ pub const DEFAULT_SANDBOX_ALLOWED_COMMANDS: &[&str] = &[
     "cmake",
     "rg",
     "grep",
+    "sed",
     "tail",
     "head",
     "find",
@@ -299,6 +300,16 @@ mod tests {
     #[test]
     fn sandbox_profile_covers_the_go_toolchain() {
         for prog in ["go", "gofmt", "gopls", "golangci-lint", "staticcheck"] {
+            assert!(
+                DEFAULT_SANDBOX_ALLOWED_COMMANDS.contains(&prog),
+                "sandbox dev-large profile must include `{prog}`"
+            );
+        }
+    }
+
+    #[test]
+    fn sandbox_profile_covers_the_text_utilities() {
+        for prog in ["rg", "grep", "sed", "tail", "head", "diff"] {
             assert!(
                 DEFAULT_SANDBOX_ALLOWED_COMMANDS.contains(&prog),
                 "sandbox dev-large profile must include `{prog}`"

@@ -167,7 +167,7 @@ server-resolved `sandbox_id`.
 - `argv[0]` must be a bare name in `[sandboxes].allowed_commands`
   (default "dev large" profile: `node npm npx yarn pnpm bun deno
   python3 pip3 go gofmt gopls golangci-lint staticcheck golint cargo
-  rustc git make cmake rg grep tail head find ls cat wc diff mkdir
+  rustc git make cmake rg grep sed tail head find ls cat wc diff mkdir
   touch cp mv ln tar unzip file which curl wget`).
 - Git verbs: the hardcoded read-only set (which includes `fetch` and
   `pull`) plus `[sandboxes].git_write_verbs` (default `init clone add
