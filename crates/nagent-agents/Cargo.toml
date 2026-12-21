@@ -182,7 +182,7 @@ webpki-roots = { version = "1", optional = true }
 # and a rustls provider conflict). Client-side only; the reqwest
 # variant lets us inject the egress-hardened client via
 # `StreamableHttpClientTransport::with_client`.
-rmcp = { version = "=0.15.0", features = ["client", "transport-streamable-http-client-reqwest"], optional = true }
+rmcp = { version = "=3.16.0", features = ["client", "transport-streamable-http-client-reqwest"], optional = true }
 
 [dev-dependencies]
 # The `shortcut-agent` feature is out of `all-agents` (the MCP server
