@@ -246,12 +246,13 @@ export async function streamReply(sessionId, userText, opts = {}) {
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let sep;
-      while ((sep = buffer.indexOf("\n\n")) !== -1) {
-        const raw = buffer.slice(0, sep);
-        buffer = buffer.slice(sep + 2);
+      while ((sep = buffer.match(/\r?\n\r?\n/)) !== null) {
+        const raw = buffer.slice(0, sep.index);
+        buffer = buffer.slice(sep.index + sep[0].length);
         currentEventName = "";
         let dataPayload = "";
-        for (const line of raw.split("\n")) {
+        for (const rawLine of raw.split("\n")) {
+          const line = rawLine.replace(/\r$/, "").trimStart();
           if (!line) continue;
           if (line.startsWith(":")) continue; 
           if (line.startsWith("event:")) {
@@ -349,7 +350,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
               if (evt && typeof evt.message_id === "string" && evt.message_id) {
                 savedServerMessageId = evt.message_id;
               }
-            } catch (_e) {}
+            } catch (e) {
+              console.warn("message_saved parse failed:", e, `(${dataPayload.length} bytes)`);
+            }
           }
           continue;
         }
@@ -420,7 +423,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
             roundContents.push(currentRound);
             currentRound = "";
           }
-        } catch (_e) {   }
+        } catch (e) {
+          console.warn("message frame parse failed:", e, `(${payload.length} bytes)`);
+        }
       }
     }
     if (currentRound.trim().length > 0) {

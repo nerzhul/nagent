@@ -179,7 +179,28 @@ pub async fn drain_upstream_round(
         // having to re-parse the round on the server.
         let parsed: Value = match serde_json::from_str(&event.data) {
             Ok(v) => v,
-            Err(_) => continue,
+            Err(e) => {
+                // Never drop a deviant frame silently: forward it
+                // verbatim so the browser still sees it, and log only
+                // the error + byte length, never the content
+                // (AGENTS.md §6). Empty frames are keepalives.
+                if event.data.trim().is_empty() {
+                    continue;
+                }
+                tracing::warn!(
+                    error = %e,
+                    bytes = event.data.len(),
+                    "llm: unparseable upstream SSE frame forwarded verbatim"
+                );
+                let frame = match &event.name {
+                    Some(name) => format!("event: {name}\ndata: {}\n\n", event.data),
+                    None => format!("data: {}\n\n", event.data),
+                };
+                if tx.send(Ok(Bytes::from(frame))).await.is_err() {
+                    break;
+                }
+                continue;
+            }
         };
         // Dialect normalization: OpenAI-compatible gateways that are
         // not Ollama stream the thinking trace under non-standard
@@ -202,15 +223,7 @@ pub async fn drain_upstream_round(
             None => format!("data: {d}\n\n", d = data),
         };
         if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-            return Ok(RoundOutcome {
-                assistant_text,
-                reasoning_chars,
-                reasoning_text,
-                finish_reason,
-                tool_calls: acc.into_sorted(),
-                prompt_tokens,
-                completion_tokens,
-            });
+            break;
         }
         let parsed = acc_value;
         if let Some(usage) = parsed.get("usage") {
@@ -321,9 +334,9 @@ where
 
     pub async fn next_event(&mut self) -> Result<Option<SseEvent>, std::io::Error> {
         loop {
-            if let Some(idx) = self.buf.find("\n\n") {
-                let raw = self.buf[..idx].to_string();
-                self.buf.drain(..idx + 2);
+            if let Some((frame_end, sep_end)) = find_frame_boundary(&self.buf) {
+                let raw = self.buf[..frame_end].to_string();
+                self.buf.drain(..sep_end);
                 return Ok(Some(parse_sse_frame(&raw)));
             }
             let chunk = match tokio::time::timeout(self.timeout, self.src.next()).await {
@@ -350,10 +363,38 @@ where
     }
 }
 
+/// Find the end of the first complete frame in `buf`: a blank line,
+/// where a line terminator is `\n` or `\r\n`. Returns
+/// `(frame_end, sep_end)` — the frame is `buf[..frame_end]` and the
+/// separator spans `buf[frame_end..sep_end]`. The strict
+/// `find("\n\n")` missed `\r\n\r\n` separators, which glued two
+/// frames together and got both dropped.
+fn find_frame_boundary(buf: &str) -> Option<(usize, usize)> {
+    let b = buf.as_bytes();
+    for i in 0..b.len() {
+        if b[i] != b'\n' {
+            continue;
+        }
+        let mut j = i + 1;
+        if j < b.len() && b[j] == b'\r' {
+            j += 1;
+        }
+        if j < b.len() && b[j] == b'\n' {
+            let frame_end = if i > 0 && b[i - 1] == b'\r' { i - 1 } else { i };
+            return Some((frame_end, j + 1));
+        }
+    }
+    None
+}
+
 fn parse_sse_frame(raw: &str) -> SseEvent {
     let mut name: Option<String> = None;
     let mut data_lines: Vec<String> = Vec::new();
     for line in raw.split('\n') {
+        // Tolerate a leading BOM (stream start) and whitespace before
+        // the field prefix: an unrecognised line used to empty the
+        // frame, which the drain then dropped silently.
+        let line = line.trim_start_matches('\u{FEFF}').trim_start();
         let line = line.trim_end_matches('\r');
         if line.is_empty() || line.starts_with(':') {
             continue;
@@ -674,6 +715,102 @@ data: [DONE]
             .await
             .unwrap();
         assert_eq!(outcome.assistant_text, "J'ai used");
+    }
+
+    async fn drain_collect(chunks: Vec<&'static str>) -> (RoundOutcome, String) {
+        let raw: Vec<Result<bytes::Bytes, reqwest::Error>> = chunks
+            .into_iter()
+            .map(|c| Ok(bytes::Bytes::from(c)))
+            .collect();
+        let stream = futures_util::stream::iter(raw);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let outcome = drain_upstream_round(stream, std::time::Duration::from_secs(5), &tx)
+            .await
+            .unwrap();
+        drop(tx);
+        let mut forwarded = String::new();
+        while let Some(Ok(chunk)) = rx.recv().await {
+            forwarded.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        (outcome, forwarded)
+    }
+
+    #[tokio::test]
+    async fn drain_keeps_the_head_when_the_stream_starts_with_a_bom() {
+        let (outcome, forwarded) = drain_collect(vec![
+            "\u{FEFF}data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"Je \"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"corrige le code\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome.assistant_text, "Je corrige le code");
+        assert!(forwarded.contains("Je "), "got {forwarded}");
+    }
+
+    #[tokio::test]
+    async fn drain_keeps_the_head_when_the_data_prefix_is_indented() {
+        let (outcome, _) = drain_collect(vec![
+            "  data: {\"choices\":[{\"delta\":{\"content\":\"Je \"}}]}\n\n",
+            "\tdata: {\"choices\":[{\"delta\":{\"content\":\"corrige\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome.assistant_text, "Je corrige");
+    }
+
+    #[tokio::test]
+    async fn drain_splits_frames_on_crlf_separators() {
+        // Several frames in one chunk, all terminated by \r\n\r\n:
+        // the strict "\n\n" search glued them into one unparseable
+        // frame and dropped every head.
+        let (outcome, _) = drain_collect(vec![concat!(
+            "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"Je \"}}]}\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"corrige\"},\"finish_reason\":\"stop\"}]}\r\n\r\n",
+            "data: [DONE]\r\n\r\n",
+        )])
+        .await;
+        assert_eq!(outcome.assistant_text, "Je corrige");
+        assert_eq!(outcome.finish_reason.as_deref(), Some("stop"));
+    }
+
+    #[tokio::test]
+    async fn drain_forwards_unparseable_frames_verbatim_and_keeps_going() {
+        let (outcome, forwarded) = drain_collect(vec![concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Je \"}}]}\n\n",
+            ": keepalive\n\n",
+            "data: {not json}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"corrige\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        )])
+        .await;
+        assert_eq!(outcome.assistant_text, "Je corrige");
+        assert!(
+            forwarded.contains("{not json}"),
+            "deviant frame must be forwarded verbatim: {forwarded}"
+        );
+        assert!(
+            !forwarded.contains("keepalive"),
+            "empty keepalive frames stay dropped: {forwarded}"
+        );
+    }
+
+    #[test]
+    fn frame_boundary_tolerates_crlf_and_mixed_terminators() {
+        assert_eq!(find_frame_boundary("data: x\n\nrest"), Some((7, 9)));
+        assert_eq!(find_frame_boundary("data: x\r\n\r\nrest"), Some((7, 11)));
+        assert_eq!(find_frame_boundary("data: x\n\r\nrest"), Some((7, 10)));
+        assert_eq!(find_frame_boundary("data: x\r\n\nrest"), Some((7, 10)));
+        assert_eq!(find_frame_boundary("data: x\n"), None);
+        assert_eq!(find_frame_boundary("data: x\r\n"), None);
+        assert_eq!(find_frame_boundary(""), None);
+    }
+
+    #[test]
+    fn parse_frame_tolerates_bom_and_leading_whitespace() {
+        assert_eq!(parse_sse_frame("\u{FEFF}data: x").data, "x");
+        assert_eq!(parse_sse_frame("  data: x").data, "x");
+        assert_eq!(parse_sse_frame("\tdata: x").data, "x");
+        assert_eq!(parse_sse_frame("data: x").data, "x");
     }
 
     #[tokio::test]
