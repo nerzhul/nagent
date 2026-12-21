@@ -601,6 +601,20 @@ function diffLineClass(prefix) {
   return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
 }
 
+function buildDiffMeta(f) {
+  const meta = document.createElement("span");
+  meta.className = "sandbox-diff-file-meta";
+  meta.appendChild(document.createTextNode(`${f.status} `));
+  const added = document.createElement("span");
+  added.className = f.added > 0 ? "diff-add" : "diff-count-zero";
+  added.textContent = `+${f.added}`;
+  const deleted = document.createElement("span");
+  deleted.className = f.deleted > 0 ? "diff-del" : "diff-count-zero";
+  deleted.textContent = ` -${f.deleted}`;
+  meta.append(added, deleted);
+  return meta;
+}
+
 function renderDiffBody(host, d, download, commitUrl = null) {
   host.textContent = "";
   const header = document.createElement("div");
@@ -645,10 +659,7 @@ function renderDiffBody(host, d, download, commitUrl = null) {
     const code = document.createElement("code");
     code.textContent = f.path;
     head.appendChild(code);
-    const meta = document.createElement("span");
-    meta.className = "sandbox-diff-file-meta";
-    meta.textContent = `${f.status} +${f.added} -${f.deleted}`;
-    head.appendChild(meta);
+    head.appendChild(buildDiffMeta(f));
     head.addEventListener("click", () => {
       const collapsed = fileDiv.dataset.collapsed === "true";
       fileDiv.dataset.collapsed = collapsed ? "false" : "true";
@@ -729,10 +740,7 @@ function openCommitDialog(commitUrl, files) {
     const pathSpan = document.createElement("code");
     pathSpan.textContent = f.path;
     label.appendChild(pathSpan);
-    const metaSpan = document.createElement("span");
-    metaSpan.className = "sandbox-diff-file-meta";
-    metaSpan.textContent = `${f.status} +${f.added} -${f.deleted}`;
-    label.appendChild(metaSpan);
+    label.appendChild(buildDiffMeta(f));
     fileList.appendChild(label);
   }
   body.appendChild(fileList);
