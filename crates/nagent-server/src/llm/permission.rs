@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::config::LlmConfig;
+
 /// Hard ceiling on how long an approval entry survives in the store
 /// before being silently dropped. The UI stops waiting after a few
 /// seconds in practice; the TTL is a safety net for a user who abandoned
@@ -825,8 +827,15 @@ fn splice_tool_result(
 /// an explicit "approved — call it again now" instruction. Keyed on
 /// the exact prefix `refusal_message_for_llm` writes so only refusal
 /// rows are touched; other `tool` results are left verbatim.
-fn rewrite_refusal_after_approval(new_messages: &mut [serde_json::Value], tool_name: &str) {
+/// Returns the `(tool_call_id, new_content)` pairs that were rewritten
+/// so the caller can persist them (the store rebuild would otherwise
+/// restore the stale refusal from the DB).
+fn rewrite_refusal_after_approval(
+    new_messages: &mut [serde_json::Value],
+    tool_name: &str,
+) -> Vec<(String, String)> {
     let prefix = format!("Tool \"{tool_name}\" did not run:");
+    let mut rewritten = Vec::new();
     for msg in new_messages.iter_mut() {
         let Some(obj) = msg.as_object_mut() else {
             continue;
@@ -840,15 +849,20 @@ fn rewrite_refusal_after_approval(new_messages: &mut [serde_json::Value], tool_n
         if !content.starts_with(&prefix) {
             continue;
         }
-        obj.insert(
-            "content".into(),
-            json!(format!(
-                "Tool \"{tool_name}\" did not run earlier because it was not approved. \
-                 The user has NOW approved it for this session — call it again now \
-                 with the same arguments and continue the original task."
-            )),
+        let new_content = format!(
+            "Tool \"{tool_name}\" did not run earlier because it was not approved. \
+             The user has NOW approved it for this session — call it again now \
+             with the same arguments and continue the original task."
         );
+        obj.insert("content".into(), json!(new_content.clone()));
+        let tool_call_id = obj
+            .get("tool_call_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        rewritten.push((tool_call_id, new_content));
     }
+    rewritten
 }
 
 /// Find the `tool_calls` entry with the given id in a request body's
@@ -886,6 +900,39 @@ fn find_tool_call_entry(
     None
 }
 
+/// Best-effort persistence of a tool event from the permission
+/// intercept. The intercept runs BEFORE the proxy's store rebuild
+/// (`rebuild_conversation_in_body`), which replaces the conversation
+/// tail with the DB version. Without a persisted row, the rebuild
+/// would restore the stale pause-time refusal over the intercept's
+/// spliced result — the LLM would see "did not run" and wait instead
+/// of continuing. Same append-supersedes pattern as the Deny arm:
+/// `replay_rows` keys a HashMap on `tool_call_id`, so the highest
+/// ordinal wins. Failures are logged, never fail the turn.
+async fn persist_intercept_tool_event(
+    tool_perms: Option<&nagent_db::Db>,
+    user_id: Uuid,
+    session_id: Option<Uuid>,
+    ev: nagent_db::chat_tool_events::NewToolEvent,
+) {
+    let (Some(db), Some(sid)) = (tool_perms, session_id) else {
+        return;
+    };
+    let tool_call_id = ev.tool_call_id.clone();
+    if let Err(e) = db
+        .for_user(user_id)
+        .chat_tool_events()
+        .append(sid, ev)
+        .await
+    {
+        tracing::warn!(
+            error = %e,
+            tool_call_id,
+            "failed to persist intercept tool event"
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_permission_intercept(
     body: &serde_json::Value,
@@ -919,6 +966,10 @@ pub(crate) async fn run_permission_intercept(
     // resolver, so a parked `task_spawn` approval resolves its model
     // through the same ladder as the in-loop dispatch.
     subtask_resolver: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmResolver>>,
+    // LLM config for `llm_visible_tool_content` when persisting
+    // approved tool results — the stored `content_llm` must match
+    // what the tool loop would have stored for the same payload.
+    llm_cfg: &LlmConfig,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -1074,6 +1125,29 @@ pub(crate) async fn run_permission_intercept(
                 })),
                 json!(payload),
             );
+            // Persist the approved result so the proxy's store
+            // rebuild sees it instead of the stale pause-time refusal.
+            let llm_content = crate::llm::tool_output::llm_visible_tool_content(
+                &pending.tool_name,
+                &payload,
+                llm_cfg,
+            );
+            persist_intercept_tool_event(
+                tool_perms.as_ref(),
+                user_id,
+                session_id,
+                nagent_db::chat_tool_events::NewToolEvent {
+                    id: Uuid::new_v4(),
+                    tool_call_id: tool_call_id.clone(),
+                    name: pending.tool_name.clone(),
+                    ok,
+                    content_full: payload.clone(),
+                    content_llm: llm_content,
+                    duration_ms: Some(dispatch_ms as i64),
+                    decision: None,
+                },
+            )
+            .await;
             ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
@@ -1088,8 +1162,27 @@ pub(crate) async fn run_permission_intercept(
             // re-calling the tool on its own — the user had to nudge
             // it with a follow-up ("go"). Rewrite every refusal for
             // this tool into an explicit "approved — call it again
-            // now" instruction.
-            rewrite_refusal_after_approval(new_messages, &tool_name);
+            // now" instruction, and persist each rewrite so the
+            // proxy's store rebuild doesn't restore the stale refusal.
+            let rewritten = rewrite_refusal_after_approval(new_messages, &tool_name);
+            for (tc_id, new_content) in &rewritten {
+                persist_intercept_tool_event(
+                    tool_perms.as_ref(),
+                    user_id,
+                    session_id,
+                    nagent_db::chat_tool_events::NewToolEvent {
+                        id: Uuid::new_v4(),
+                        tool_call_id: tc_id.clone(),
+                        name: tool_name.clone(),
+                        ok: false,
+                        content_full: new_content.clone(),
+                        content_llm: new_content.clone(),
+                        duration_ms: None,
+                        decision: Some("approve_always".to_string()),
+                    },
+                )
+                .await;
+            }
             // No synthetic tool round — the rewritten tool result
             // above plus the override is what the LLM acts on. When
             // the sentinel was the only user message after an
@@ -1146,7 +1239,25 @@ pub(crate) async fn run_permission_intercept(
             if let Some(sid) = session_id {
                 permission_store.add_override(sid, tool_name.clone());
             }
-            rewrite_refusal_after_approval(new_messages, &tool_name);
+            let rewritten = rewrite_refusal_after_approval(new_messages, &tool_name);
+            for (tc_id, new_content) in &rewritten {
+                persist_intercept_tool_event(
+                    tool_perms.as_ref(),
+                    user_id,
+                    session_id,
+                    nagent_db::chat_tool_events::NewToolEvent {
+                        id: Uuid::new_v4(),
+                        tool_call_id: tc_id.clone(),
+                        name: tool_name.clone(),
+                        ok: false,
+                        content_full: new_content.clone(),
+                        content_llm: new_content.clone(),
+                        duration_ms: None,
+                        decision: Some("approve_permanent".to_string()),
+                    },
+                )
+                .await;
+            }
             ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
@@ -1176,33 +1287,26 @@ pub(crate) async fn run_permission_intercept(
             // result row — in every later turn and on reload, so the
             // denial (and the user's comment) would vanish from the
             // model's context and it could retry the call.
-            if let (Some(db), Some(sid)) = (tool_perms.as_ref(), session_id) {
-                let ev = nagent_db::chat_tool_events::NewToolEvent {
-                    id: uuid::Uuid::new_v4(),
+            let deny_name = pending
+                .as_ref()
+                .map(|p| p.tool_name.clone())
+                .unwrap_or_default();
+            persist_intercept_tool_event(
+                tool_perms.as_ref(),
+                user_id,
+                session_id,
+                nagent_db::chat_tool_events::NewToolEvent {
+                    id: Uuid::new_v4(),
                     tool_call_id: tool_call_id.clone(),
-                    name: pending
-                        .as_ref()
-                        .map(|p| p.tool_name.clone())
-                        .unwrap_or_default(),
+                    name: deny_name,
                     ok: false,
                     content_full: "<denied>".to_string(),
                     content_llm: deny_msg.clone(),
                     duration_ms: None,
                     decision: Some("deny".to_string()),
-                };
-                if let Err(e) = db
-                    .for_user(user_id)
-                    .chat_tool_events()
-                    .append(sid, ev)
-                    .await
-                {
-                    tracing::warn!(
-                        error = %e,
-                        tool_call_id,
-                        "failed to persist deny tool event"
-                    );
-                }
-            }
+                },
+            )
+            .await;
             Some((new_body, frames))
         }
         DecisionPrefix::Retry { tool_call_id } => {
@@ -1278,7 +1382,7 @@ pub(crate) async fn run_permission_intercept(
                 .map(|sid| permission_store.has_override(sid, &tool_name))
                 .unwrap_or(false);
             let permanent_override = if user_id != uuid::Uuid::nil() {
-                match tool_perms {
+                match &tool_perms {
                     Some(db) => db
                         .for_user(user_id)
                         .tool_permissions()
@@ -1347,6 +1451,25 @@ pub(crate) async fn run_permission_intercept(
                     // tool row's content — appending a second row with
                     // the same id would be rejected by strict upstreams.
                     splice_tool_result(new_messages, &tool_call_id, None, json!(payload));
+                    let llm_content = crate::llm::tool_output::llm_visible_tool_content(
+                        &tool_name, &payload, llm_cfg,
+                    );
+                    persist_intercept_tool_event(
+                        tool_perms.as_ref(),
+                        user_id,
+                        session_id,
+                        nagent_db::chat_tool_events::NewToolEvent {
+                            id: Uuid::new_v4(),
+                            tool_call_id: tool_call_id.clone(),
+                            name: tool_name.clone(),
+                            ok,
+                            content_full: payload.clone(),
+                            content_llm: llm_content,
+                            duration_ms: Some(dispatch_ms as i64),
+                            decision: None,
+                        },
+                    )
+                    .await;
                     ensure_servable_tail(new_messages);
                 }
                 nagent_agents::ConfirmationDecision::NeedsConfirmation { reason } => {

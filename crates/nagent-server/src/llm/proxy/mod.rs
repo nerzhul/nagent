@@ -556,6 +556,7 @@ pub async fn chat_completions(
         // so a parked `task_spawn`
         // approval resolves its model through the same ladder.
         subtask_resolver.clone(),
+        &cfg,
     )
     .await
     {

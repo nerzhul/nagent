@@ -593,6 +593,7 @@ async fn intercept_approve_permanent_persists_grant_and_session_override() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -648,6 +649,7 @@ async fn intercept_approve_permanent_pinned_tool_degrades_to_session_only() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -691,6 +693,7 @@ async fn intercept_approve_permanent_kill_switch_off_not_persisted() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -730,6 +733,7 @@ async fn intercept_approve_permanent_unknown_tool_not_persisted() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -781,6 +785,7 @@ async fn intercept_approve_permanent_save_skill_never_persisted() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -887,6 +892,7 @@ async fn intercept_deny_persists_tool_event_with_reason() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -1069,6 +1075,7 @@ async fn intercept_retry_redispatches_an_ungated_call() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -1117,6 +1124,7 @@ async fn intercept_retry_parks_a_gated_call_on_the_approval_card() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -1179,6 +1187,7 @@ async fn intercept_retry_session_override_bypasses_the_gate() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
@@ -1217,6 +1226,7 @@ async fn intercept_retry_unknown_call_reports_an_error() {
         None,
         None,
         None,
+        &crate::config::LlmConfig::default(),
     )
     .await
     .expect("sentinel handled");
