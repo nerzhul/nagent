@@ -6838,7 +6838,7 @@ kbd {
   border-color: var(--accent-2);
 }
 
-#chat-form > .chat-model {
+#chat-form > #chat-model-wrap {
   margin-left: auto;
 }
 
