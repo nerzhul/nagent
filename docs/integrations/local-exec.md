@@ -50,9 +50,10 @@ output from a cloned repo can carry prompt-injection content.
   (`-c` inline config which can smuggle `http.extraHeader` tokens,
   `-C` / `--git-dir` / `--work-tree` path changes, `--exec`,
   `--upload-pack`) are always refused, wherever they appear in argv.
-- **Sandbox.** `root` must canonicalise to exactly one of
-  `[agents.local_fs].allowed_roots` (the same roots as the read-only
-  tools — empty list disables `local_exec` too). The optional `cwd`
+- **Sandbox.** `root` is a RELATIVE path resolved against the active
+  sandbox root (without a sandbox: against `[agents.local_fs].allowed_roots`,
+  exactly one match required — empty list disables `local_exec` too).
+  Absolute paths are refused. The optional `cwd`
   goes through the same four-layer validation as `local_read_file`
   (lexical → symlink components → canonicalise → confine) and must
   be a directory inside the root.

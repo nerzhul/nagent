@@ -528,9 +528,11 @@ fail-closed: `allowed_roots` empty = feature disabled **unless**
 `[sandboxes].enabled` (the descriptor table then registers the tools
 for sandbox-only use, and the per-call enabled check accepts the
 active sandbox root via the extended sandbox, so the sandbox path is
-never listed in `allowed_roots`); the `root` argument must canonicalise to
-exactly one allowed root (the active sandbox root is unioned in via
-`FsSandbox::extend`); the `path` argument is validated lexically (no
+never listed in `allowed_roots`); the `root` argument is a RELATIVE path
+resolved against the active sandbox root (without a sandbox: against the
+operator `allowed_roots`, exactly one match required) — absolute paths are
+refused so no server-side layout leaks into tool calls or UI cards; the
+`path` argument is validated lexically (no
 `..`, no absolute paths, no components starting with `~` or `$`), checked
 for symlink components (`follow_symlinks = false` by default), and
 finally canonicalised and required to stay inside the canonical root

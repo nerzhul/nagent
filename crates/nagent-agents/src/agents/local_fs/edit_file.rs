@@ -250,7 +250,7 @@ impl Agent for EditFileAgent {
         atomic_write(&target, updated.as_bytes(), true)?;
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "path": path_arg,
             "replacements": occurrences,
             "replace_all": replace_all,

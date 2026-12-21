@@ -585,9 +585,10 @@ impl Agent for ExecAgent {
                 "root": {
                     "type": "string",
                     "description": format!(
-                        "{} OPTIONAL when a dev sandbox is attached to the session/task — \
-                         it then defaults to the sandbox root (and must equal it); without \
-                         a sandbox it is required.",
+                        "{} RELATIVE path only, never absolute. OPTIONAL when a dev sandbox is \\
+                         attached to the session/task — it then defaults to the sandbox root and \\
+                         resolves against it (for example \"worktrees/<id>\"); without a sandbox \\
+                         it is required, resolved against the allowed roots.",
                         roots_description(&self.sandbox)
                     ),
                 },
@@ -726,7 +727,7 @@ impl Agent for ExecAgent {
                 }
                 let effective = FsSandbox::from_single_root(sr.clone());
                 let root = match &root_arg {
-                    Some(r) => effective.resolve_root(r)?,
+                    Some(r) => effective.resolve_root(sr, r)?,
                     None => sr.clone(),
                 };
                 let (allowed, label) = if self.sandbox_cfg.sandbox_enabled
@@ -752,11 +753,11 @@ impl Agent for ExecAgent {
             None => {
                 ensure_enabled(&self.sandbox)?;
                 let root = match &root_arg {
-                    Some(r) => self.sandbox.resolve_root(r)?,
+                    Some(r) => self.sandbox.resolve_root_any(r)?,
                     None => {
                         return Err(AgentError::InvalidArguments(
-                            "`root` (string) is required when no dev sandbox is active — one of \
-                             the configured allowed_roots"
+                            "`root` (string) is required when no dev sandbox is active — a \
+                             relative path inside one of the configured allowed_roots"
                                 .into(),
                         ));
                     }
@@ -789,25 +790,39 @@ impl Agent for ExecAgent {
         };
 
         let outcome = self.run(&argv, &cwd).await?;
-        // structured `file:line`
-        // diagnostics parsed from the (untrusted, capped) output so
-        // an agent loop can jump straight to the failure. Relative
-        // `file` paths (cargo emits crate-relative paths) are
-        // resolved against the resolved `cwd` so a multi-repo sandbox
-        // points into the right clone.
+        // Payload paths stay RELATIVE (UI hygiene: no absolute path
+        // ever reaches a tool card): `root` is the argument as passed,
+        // `cwd` is relative to it, and diagnostics are rebased onto
+        // that relative cwd so a multi-repo sandbox still points into
+        // the right clone.
+        let root_rel = root_arg.as_deref().unwrap_or("").to_string();
+        let cwd_rel = cwd
+            .strip_prefix(&root)
+            .map(|r| {
+                if r.as_os_str().is_empty() {
+                    std::path::Path::new(".")
+                } else {
+                    r
+                }
+            })
+            .unwrap_or_else(|_| std::path::Path::new("."))
+            .to_path_buf();
         let mut diagnostics = nagent_support::diagnostics::extract_diagnostics(&format!(
             "{}\n{}",
             outcome.stdout, outcome.stderr
         ));
         for d in &mut diagnostics {
             let p = std::path::Path::new(&d.file);
-            if p.is_relative() {
-                d.file = cwd.join(p).to_string_lossy().into_owned();
-            }
+            let rel = if p.is_absolute() {
+                p.strip_prefix(&cwd).unwrap_or(p)
+            } else {
+                p
+            };
+            d.file = cwd_rel.join(rel).to_string_lossy().into_owned();
         }
         Ok(crate::agents::local_fs::ok(json!({
-            "root": root.display().to_string(),
-            "cwd": cwd.display().to_string(),
+            "root": root_rel,
+            "cwd": cwd_rel.display().to_string(),
             "command": redact_argv(&argv),
             "exit_code": outcome.exit_code,
             "timed_out": outcome.timed_out,
@@ -1105,7 +1120,7 @@ mod tests {
         let out = agent
             .invoke(
                 &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["printf", "hello-from-exec"]}),
+                json!({"root": ".", "argv": ["printf", "hello-from-exec"]}),
             )
             .await
             .unwrap();
@@ -1129,12 +1144,13 @@ mod tests {
         cfg.allowed_commands = vec!["printf".to_string()];
         let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
         // printf emits a rustc-shaped diagnostic with a crate-relative
-        // path; the envelope must resolve it against the resolved cwd
+        // path; the envelope must rebase it onto the cwd, relative to
+        // the root (no absolute path in the payload).
         let out = agent
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "argv": ["printf", "error[E0308]: mismatched types\n  --> src/main.rs:42:5\n"],
                     "cwd": "sub",
                 }),
@@ -1149,11 +1165,7 @@ mod tests {
         assert_eq!(diags[0]["severity"], "error");
         assert_eq!(diags[0]["line"], 42);
         assert_eq!(diags[0]["col"], 5);
-        let expected = tmp.0.join("sub").join("src/main.rs");
-        assert_eq!(
-            diags[0]["file"].as_str().unwrap(),
-            expected.to_string_lossy()
-        );
+        assert_eq!(diags[0]["file"].as_str().unwrap(), "sub/src/main.rs");
         assert!(v["data"]["cwd"].as_str().unwrap().ends_with("sub"));
     }
 
@@ -1164,7 +1176,7 @@ mod tests {
         let out = agent
             .invoke(
                 &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["tail", "no-such-file"]}),
+                json!({"root": ".", "argv": ["tail", "no-such-file"]}),
             )
             .await
             .unwrap();
@@ -1187,10 +1199,7 @@ mod tests {
         cfg.allowed_commands = vec!["cat".to_string()];
         let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["cat", "hello.txt"]}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "argv": ["cat", "hello.txt"]}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -1216,10 +1225,7 @@ mod tests {
         cfg.allowed_commands = vec!["cat".to_string()];
         let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["cat", "big.txt"]}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "argv": ["cat", "big.txt"]}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -1271,10 +1277,7 @@ mod tests {
         cfg.allowed_commands = vec!["sleep".to_string()];
         let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["sleep", "30"]}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "argv": ["sleep", "30"]}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -1287,10 +1290,7 @@ mod tests {
         let tmp = TempRoot::new();
         let agent = agent(tmp.0.as_ref());
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "argv": ["rm", "-rf", "/"]}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "argv": ["rm", "-rf", "/"]}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
@@ -1300,8 +1300,9 @@ mod tests {
     async fn exec_sandbox_confines_root_and_cwd() {
         let tmp = TempRoot::new();
         let agent = agent(tmp.0.as_ref());
-        // root not in allowed_roots (`cargo --version` is allowlisted,
-        // so the failure below comes from the sandbox, not the list)
+        // Absolute root arguments are refused outright (`cargo
+        // --version` is allowlisted, so the failure comes from the
+        // root validation, not the command list).
         let err = agent
             .invoke(
                 &ctx(),
@@ -1309,11 +1310,15 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("relative path"), "got {err}");
         let err = agent
             .invoke(
                 &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "cwd": "../..", "argv": ["cargo", "--version"]}),
+                json!({"root": ".", "cwd": "../..", "argv": ["cargo", "--version"]}),
             )
             .await
             .unwrap_err();
@@ -1324,7 +1329,7 @@ mod tests {
         let err = agent
             .invoke(
                 &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "cwd": "hello.txt", "argv": ["cargo", "--version"]}),
+                json!({"root": ".", "cwd": "hello.txt", "argv": ["cargo", "--version"]}),
             )
             .await
             .unwrap_err();
@@ -1336,7 +1341,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "cwd": "sub",
                     "argv": ["cargo", "--version"],
                 }),
@@ -1368,7 +1373,7 @@ mod tests {
         let decision = agent.requires_confirmation(
             &ctx(),
             &json!({
-                "root": tmp.0.to_string_lossy(),
+                "root": ".",
                 "argv": ["cargo", "test", "--token", "supersecret"],
             }),
         );
@@ -1595,7 +1600,7 @@ mod tests {
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["data"]["exit_code"], 0);
-        assert_eq!(v["data"]["root"], root.display().to_string());
+        assert_eq!(v["data"]["root"], "");
         assert!(
             v["data"]["stdout"]
                 .as_str()
@@ -1617,7 +1622,11 @@ mod tests {
             .invoke(&c, json!({"root": "/etc", "argv": ["printf", "x"]}))
             .await
             .unwrap_err();
-        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("relative path"), "got {err}");
         let out = agent
             .invoke(&c, json!({"argv": ["printf", "sub"], "cwd": "sub"}))
             .await

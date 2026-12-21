@@ -217,7 +217,7 @@ impl Agent for WriteFileAgent {
         atomic_write(&target, content.as_bytes(), existed)?;
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "path": path_arg,
             "created": !existed,
             "overwritten": existed,

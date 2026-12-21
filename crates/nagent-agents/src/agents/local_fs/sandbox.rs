@@ -3,10 +3,11 @@
 //! The sandbox is the whole security model of the local-fs tools,
 //! so it is deliberately paranoid and layered:
 //!
-//! 1. **Root confinement** — the `root` argument must canonicalise
-//!    to exactly one of the operator-configured `allowed_roots`
-//!    (canonicalised at agent construction). Anything else is
-//!    refused.
+//! 1. **Root confinement** — the `root` argument is a RELATIVE path
+//!    resolved against the active sandbox root (or, without a
+//!    sandbox, against the operator-configured `allowed_roots`);
+//!    absolute paths are refused. The resolved path is canonicalised
+//!    and must stay inside the allowed roots.
 //! 2. **Lexical validation** — the `path` argument must be relative
 //!    (`..`, absolute paths, and control chars are rejected before
 //!    any filesystem access).
@@ -134,20 +135,25 @@ impl FsSandbox {
         &self.roots
     }
 
-    /// Resolve the `root` argument to one of the canonical allowed
-    /// roots. Exact canonical equality — a subdirectory of an
-    /// allowed root is NOT accepted as `root` (the `path` argument
-    /// is the way to reach inside).
-    pub fn resolve_root(&self, root_arg: &str) -> Result<PathBuf, AgentError> {
+    /// Lexical validation of the `root` argument, run before any
+    /// filesystem access. The argument is a RELATIVE path inside the
+    /// resolution base: absolute paths are refused (they would leak
+    /// server-side layout into tool calls and UI cards), as are `..`,
+    /// `~`/`$` and control characters. The returned slice is the
+    /// trimmed argument; empty means "the base root itself".
+    fn validate_root_arg(root_arg: &str) -> Result<&str, AgentError> {
         let trimmed = root_arg.trim();
         if trimmed.is_empty() {
-            return Err(AgentError::InvalidArguments(
-                "`root` is required and must be one of the configured allowed_roots".into(),
-            ));
+            return Ok(trimmed);
         }
         let as_path = Path::new(trimmed);
-        // Lexical guard on the root argument itself: `..` components
-        // are never meaningful in an allowed-root path.
+        if as_path.is_absolute() {
+            return Err(AgentError::InvalidArguments(
+                "`root` must be a relative path inside the sandbox root (absolute paths are \\
+                 refused)"
+                    .into(),
+            ));
+        }
         if as_path
             .components()
             .any(|c| matches!(c, Component::ParentDir))
@@ -166,18 +172,84 @@ impl FsSandbox {
                 "`root` must not contain `~` or `$` (no tilde/env expansion is performed)".into(),
             ));
         }
-        let canonical = as_path.canonicalize().map_err(|_| {
-            AgentError::InvalidArguments(format!(
-                "unknown root `{trimmed}` — it does not exist or is not one of the configured \
-                 allowed_roots"
-            ))
+        if trimmed.chars().any(|c| c.is_control()) {
+            return Err(AgentError::InvalidArguments(
+                "`root` must not contain control characters".into(),
+            ));
+        }
+        Ok(trimmed)
+    }
+
+    /// Resolve a RELATIVE `root` argument against `base` (the active
+    /// sandbox root, already canonical). The joined path is
+    /// canonicalised — which resolves any symlink — and must stay
+    /// inside the allowed roots (`Path::starts_with` is
+    /// component-wise, so a sibling sharing a name prefix does not
+    /// match). An empty argument resolves to `base` itself.
+    pub fn resolve_root(&self, base: &Path, root_arg: &str) -> Result<PathBuf, AgentError> {
+        let trimmed = Self::validate_root_arg(root_arg)?;
+        let candidate = if trimmed.is_empty() {
+            base.to_path_buf()
+        } else {
+            base.join(trimmed)
+        };
+        let canonical = candidate.canonicalize().map_err(|_| {
+            AgentError::InvalidArguments(if trimmed.is_empty() {
+                "the sandbox root does not exist or is not accessible".into()
+            } else {
+                format!("root `{trimmed}` does not exist under the sandbox root")
+            })
         })?;
-        if !self.roots.contains(&canonical) {
+        if !self.roots.iter().any(|r| canonical.starts_with(r)) {
             return Err(AgentError::SandboxDenied(format!(
-                "root `{trimmed}` is not in the operator-configured allowed_roots"
+                "root `{trimmed}` resolves outside the allowed roots"
             )));
         }
         Ok(canonical)
+    }
+
+    /// Resolve a RELATIVE `root` argument when no dev sandbox is
+    /// active: the argument is tried against every allowed root and
+    /// exactly one base must yield an existing, contained directory.
+    /// An empty argument is refused here — without a sandbox the
+    /// caller must name the root explicitly.
+    pub fn resolve_root_any(&self, root_arg: &str) -> Result<PathBuf, AgentError> {
+        let trimmed = Self::validate_root_arg(root_arg)?;
+        if trimmed.is_empty() {
+            return Err(AgentError::InvalidArguments(
+                "`root` (string) is required when no dev sandbox is active — a relative path \\
+                 inside one of the configured allowed_roots"
+                    .into(),
+            ));
+        }
+        let mut found: Vec<PathBuf> = Vec::new();
+        let mut escape: Option<AgentError> = None;
+        for base in &self.roots {
+            match base.join(trimmed).canonicalize() {
+                Ok(canonical) if self.roots.iter().any(|r| canonical.starts_with(r)) => {
+                    if !found.contains(&canonical) {
+                        found.push(canonical);
+                    }
+                }
+                Ok(_) => {
+                    escape = Some(AgentError::SandboxDenied(format!(
+                        "root `{trimmed}` resolves outside the allowed roots"
+                    )));
+                }
+                Err(_) => {}
+            }
+        }
+        match found.len() {
+            1 => Ok(found.pop().expect("len checked")),
+            0 => Err(escape.unwrap_or_else(|| {
+                AgentError::InvalidArguments(format!(
+                    "root `{trimmed}` does not exist under any allowed root"
+                ))
+            })),
+            _ => Err(AgentError::InvalidArguments(format!(
+                "root `{trimmed}` is ambiguous — it matches several allowed roots; refine the path"
+            ))),
+        }
     }
 
     /// Resolve `path_arg` for a WRITE (the target may not exist yet):
@@ -492,20 +564,61 @@ mod tests {
     }
 
     #[test]
-    fn resolve_root_refuses_tilde_dollar_and_parent_components() {
+    fn resolve_root_refuses_tilde_dollar_parent_and_absolute() {
         let fx = new_target_fixture();
         let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        let root_abs = root.to_string_lossy().into_owned();
+        let parent_dotdot = format!("{}/root/..", fx.tmp.to_string_lossy());
         for bad in [
             "~",
             "~/x",
             "$HOME",
-            format!("{}/root/..", fx.tmp.to_string_lossy()).as_str(),
+            "../outside",
+            parent_dotdot.as_str(),
+            root_abs.as_str(),
         ] {
             assert!(
-                sb.resolve_root(bad).is_err(),
+                sb.resolve_root(&root, bad).is_err(),
                 "expected rejection for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn resolve_root_refuses_absolute_paths_without_echoing_them() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        let err = sb.resolve_root(&root, &root.to_string_lossy()).unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("relative path"), "got {err}");
+        // UI hygiene: the refused absolute path must not be echoed
+        // back into the error card.
+        assert!(
+            !err.to_string().contains(root.to_string_lossy().as_ref()),
+            "got {err}"
+        );
+    }
+
+    #[test]
+    fn resolve_root_resolves_relative_args_against_the_base() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        assert_eq!(sb.resolve_root(&root, "").unwrap(), root);
+        assert_eq!(sb.resolve_root(&root, ".").unwrap(), root);
+        let src = fx.root.join("src").canonicalize().unwrap();
+        assert_eq!(sb.resolve_root(&root, "src").unwrap(), src);
+        let deep = fx.root.join("src").join("nested");
+        std::fs::create_dir_all(&deep).unwrap();
+        let deep = deep.canonicalize().unwrap();
+        assert_eq!(sb.resolve_root(&root, "src/nested").unwrap(), deep);
+        let err = sb.resolve_root(&root, "nope").unwrap_err();
+        assert!(err.to_string().contains("does not exist"), "got {err}");
     }
 
     #[test]
@@ -515,17 +628,12 @@ mod tests {
         let root = fx.root.canonicalize().unwrap();
         let extra = fx.tmp.join("outside").canonicalize().unwrap();
         let extended = sb.extend(extra.clone());
-        assert_eq!(
-            extended.resolve_root(&extra.to_string_lossy()).unwrap(),
-            extra
-        );
-        assert_eq!(
-            extended.resolve_root(&root.to_string_lossy()).unwrap(),
-            root
-        );
+        assert_eq!(extended.resolve_root(&extra, "").unwrap(), extra);
+        assert_eq!(extended.resolve_root(&root, "").unwrap(), root);
         let twice = extended.extend(extra.clone());
         assert_eq!(twice.roots().len(), 2);
-        assert!(sb.resolve_root(&extra.to_string_lossy()).is_err());
+        // Without the extension the extra root is outside the allowed set.
+        assert!(sb.resolve_root(&extra, "").is_err());
     }
 
     #[test]
@@ -533,17 +641,59 @@ mod tests {
         let fx = new_target_fixture();
         let sb = sandbox_for(&fx.root);
         let root = fx.root.canonicalize().unwrap();
+        let tmp = fx.tmp.canonicalize().unwrap();
         // A sibling directory whose name shares a prefix with the
-        // root must NOT match `starts_with` component-wise.
+        // root must NOT match `starts_with` component-wise: resolving
+        // "root2" against the parent lands outside the allowed root.
         let sibling = fx.tmp.join("root2");
         std::fs::create_dir_all(&sibling).unwrap();
-        let sibling_canon = sibling.canonicalize().unwrap();
-        assert!(
-            sb.resolve_root(&sibling_canon.to_string_lossy()).is_err(),
-            "prefix sibling must not be accepted as a root"
-        );
+        let err = sb.resolve_root(&tmp, "root2").unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
         let err = sb.resolve_target(&root, "../root2/x").unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_root_checks_containment_after_symlink_resolution() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        // link_escape points outside the allowed root: canonicalising
+        // it lands outside, so containment refuses it.
+        let err = sb.resolve_root(&root, "link_escape").unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        // link_inside points at src/ inside the root: the resolved
+        // path stays contained, so it is accepted.
+        let inside = fx.root.join("src").canonicalize().unwrap();
+        assert_eq!(sb.resolve_root(&root, "link_inside").unwrap(), inside);
+    }
+
+    #[test]
+    fn resolve_root_any_requires_a_unique_match() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        let src = fx.root.join("src").canonicalize().unwrap();
+        // Single allowed root: a relative arg resolves against it.
+        assert_eq!(sb.resolve_root_any("src").unwrap(), src);
+        assert_eq!(sb.resolve_root_any(".").unwrap(), root);
+        // Empty arg without a sandbox → the caller must name the root.
+        let err = sb.resolve_root_any("").unwrap_err();
+        assert!(err.to_string().contains("required"), "got {err}");
+        // Unknown relative path → not-found error.
+        let err = sb.resolve_root_any("nope").unwrap_err();
+        assert!(err.to_string().contains("does not exist"), "got {err}");
+        // Two allowed roots where the arg matches both → ambiguous.
+        let other = fx.tmp.join("outside").canonicalize().unwrap();
+        std::fs::create_dir_all(other.join("src")).unwrap();
+        let two = sb.extend(other.clone());
+        let err = two.resolve_root_any("src").unwrap_err();
+        assert!(err.to_string().contains("ambiguous"), "got {err}");
+        // An arg matching only one root resolves fine.
+        std::fs::create_dir_all(other.join("docs")).unwrap();
+        let docs = other.join("docs").canonicalize().unwrap();
+        assert_eq!(two.resolve_root_any("docs").unwrap(), docs);
     }
 
     #[test]
@@ -552,9 +702,12 @@ mod tests {
         let root = fx.root.canonicalize().unwrap();
         let single = FsSandbox::from_single_root(root.clone());
         assert_eq!(single.roots().len(), 1);
-        assert_eq!(single.resolve_root(&root.to_string_lossy()).unwrap(), root);
+        assert_eq!(single.resolve_root(&root, "").unwrap(), root);
+        let src = fx.root.join("src").canonicalize().unwrap();
+        assert_eq!(single.resolve_root(&root, "src").unwrap(), src);
+        // The parent of the root is outside the single root.
         let parent = fx.tmp.canonicalize().unwrap();
-        assert!(single.resolve_root(&parent.to_string_lossy()).is_err());
+        assert!(single.resolve_root(&parent, "").is_err());
     }
 
     #[test]

@@ -191,7 +191,7 @@ impl Agent for FindFileAgent {
             .collect();
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "pattern": pattern,
             "returned": entries.len(),
             "collected": collected,
@@ -261,10 +261,7 @@ mod tests {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "*.rs"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "*.rs"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -284,10 +281,7 @@ mod tests {
         std::fs::write(tmp.0.join("blob.bin"), [0u8, 1, 2]).unwrap();
         let a = agent(&tmp.0);
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "blob.*", "max": 5}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "blob.*", "max": 5}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -295,10 +289,7 @@ mod tests {
         assert_eq!(v["data"]["matches"][0]["path"], "blob.bin");
 
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "*", "max": 2}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "*", "max": 2}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -315,10 +306,7 @@ mod tests {
         std::fs::write(tmp.0.join("new.txt"), "new\n").unwrap();
         let a = agent(&tmp.0);
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "*.txt"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "*.txt"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -333,10 +321,7 @@ mod tests {
     async fn find_requires_pattern() {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
-        let err = a
-            .invoke(&ctx(), json!({"root": tmp.0.to_string_lossy()}))
-            .await
-            .unwrap_err();
+        let err = a.invoke(&ctx(), json!({"root": "."})).await.unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
     }
 }

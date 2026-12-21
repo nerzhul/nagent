@@ -127,13 +127,15 @@ pub(crate) fn parse_common(args: &Value) -> Result<CommonArgs, AgentError> {
 /// Resolve the `root` argument against the effective sandbox (plan
 /// 1796759253278): when the caller omits `root`, the active dev
 /// sandbox root from the `UserContext` is used; without an active
-/// sandbox the argument is required. An explicit `root` is validated
-/// against the *extended* sandbox (operator `allowed_roots` ∪ the
-/// active sandbox root), so passing the sandbox root explicitly keeps
-/// working. The "feature disabled" check also runs on the extended
-/// sandbox: with an active dev sandbox its root alone is enough, the
-/// operator does not have to list the sandbox base dir in
-/// [agents.local_fs].allowed_roots.
+/// sandbox the argument is required. `root` is always a RELATIVE
+/// path: with an active sandbox it resolves against the sandbox root
+/// (so "worktrees/<id>" names the session worktree); without one it
+/// resolves against the operator `allowed_roots` and must match
+/// exactly one of them. Absolute paths are refused — they would leak
+/// server-side layout into tool calls and UI cards. The "feature
+/// disabled" check also runs on the extended sandbox: with an active
+/// dev sandbox its root alone is enough, the operator does not have
+/// to list the sandbox base dir in [agents.local_fs].allowed_roots.
 pub(crate) fn resolve_root_arg(
     ctx: &crate::agents::UserContext,
     sandbox: &FsSandbox,
@@ -150,16 +152,21 @@ pub(crate) fn resolve_root_arg(
                 .into(),
         ));
     }
-    match root {
-        Some(r) => Ok((effective.clone(), effective.resolve_root(r)?)),
-        None => match ctx.sandbox_root() {
-            Some(r) => Ok((effective, r.to_path_buf())),
-            None => Err(AgentError::InvalidArguments(
-                "`root` (string) is required when no dev sandbox is active — one of the \
-                 configured allowed_roots"
-                    .into(),
-            )),
-        },
+    match ctx.sandbox_root() {
+        Some(sr) => {
+            let arg = root.unwrap_or("");
+            Ok((effective.clone(), effective.resolve_root(sr, arg)?))
+        }
+        None => {
+            let arg = root.ok_or_else(|| {
+                AgentError::InvalidArguments(
+                    "`root` (string) is required when no dev sandbox is active — a relative \
+                     path inside one of the configured allowed_roots"
+                        .into(),
+                )
+            })?;
+            Ok((effective.clone(), effective.resolve_root_any(arg)?))
+        }
     }
 }
 
@@ -228,19 +235,16 @@ pub(crate) fn atomic_write(
 /// both tools' `root` parameter description so the model knows which
 /// roots exist without a discovery call.
 pub(crate) fn roots_description(sandbox: &FsSandbox) -> String {
-    let list = sandbox
-        .roots()
-        .iter()
-        .map(|r| format!("`{}`", r.display()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if list.is_empty() {
+    if sandbox.roots().is_empty() {
         // The tools still register when [sandboxes] is on — the
         // active dev sandbox root is then the only usable root.
         "No operator-configured allowed roots; only the active dev sandbox root is usable"
             .to_string()
     } else {
-        format!("One of the operator-configured allowed roots: {list}")
+        // Never list the absolute roots here: the description reaches
+        // the LLM, and absolute paths must stay out of tool calls and
+        // UI cards — the argument is relative and resolved server-side.
+        "A relative path inside one of the operator-configured allowed roots".to_string()
     }
 }
 
@@ -249,37 +253,25 @@ pub(crate) fn roots_description(sandbox: &FsSandbox) -> String {
 /// then defaults to the sandbox root; required otherwise.
 pub(crate) fn root_param_description(sandbox: &FsSandbox) -> String {
     format!(
-        "{} OPTIONAL when a dev sandbox is attached to the session/task — it then defaults to \
-         the sandbox root (and an explicit value must equal it); required otherwise.",
+        "{} RELATIVE path only, never absolute. OPTIONAL when a dev sandbox is attached to the \
+         session/task — it then defaults to the sandbox root and resolves against it (for \
+         example \"worktrees/<id>\" names the session worktree). Required otherwise, resolved \
+         against the allowed roots.",
         roots_description(sandbox)
     )
 }
 
-/// Render the root for the approval card:
-/// when a dev sandbox is active, a root that is the sandbox root is
-/// shown as `<sandbox>`; without a sandbox the raw argument is shown.
-/// Display only — enforcement stays on absolute paths.
+/// Render the root for the approval card: with an active sandbox the
+/// relative argument is shown as `<sandbox>/<arg>` (or `<sandbox>`
+/// when empty); without a sandbox the raw relative argument is shown.
+/// Display only — enforcement lives in [`resolve_root_arg`].
 pub(crate) fn display_root(ctx: &crate::agents::UserContext, root_arg: &str) -> String {
+    let arg = root_arg.trim();
     match ctx.sandbox_root() {
-        Some(sr) => {
-            if root_arg.is_empty() {
-                "<sandbox>".to_string()
-            } else {
-                match std::path::Path::new(root_arg).strip_prefix(sr) {
-                    Ok(rel) if !rel.as_os_str().is_empty() => {
-                        format!("<sandbox>/{}", rel.display())
-                    }
-                    _ => "<sandbox>".to_string(),
-                }
-            }
-        }
-        None => {
-            if root_arg.is_empty() {
-                "<root>".to_string()
-            } else {
-                root_arg.to_string()
-            }
-        }
+        Some(_) if arg.is_empty() => "<sandbox>".to_string(),
+        Some(_) => format!("<sandbox>/{arg}"),
+        None if arg.is_empty() => "<root>".to_string(),
+        None => arg.to_string(),
     }
 }
 
@@ -392,10 +384,7 @@ mod tests {
     async fn list_happy_path_lists_files_and_skips_binary_and_git() {
         let fx = fixture();
         let agent = ListFilesAgent::from_config(cfg_for(&fx.root));
-        let out = agent
-            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
-            .await
-            .unwrap();
+        let out = agent.invoke(&ctx(), json!({"root": "."})).await.unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["ok"], true);
         let entries = v["data"]["entries"].as_array().unwrap();
@@ -420,10 +409,7 @@ mod tests {
         let fx = fixture();
         let agent = ListFilesAgent::from_config(cfg_for(&fx.root));
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "glob": "**/*.rs"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "glob": "**/*.rs"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -442,10 +428,7 @@ mod tests {
         let mut cfg = cfg_for(&fx.root);
         cfg.max_files = 2;
         let agent = ListFilesAgent::from_config(cfg);
-        let out = agent
-            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
-            .await
-            .unwrap();
+        let out = agent.invoke(&ctx(), json!({"root": "."})).await.unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["data"]["count"], 2);
         assert_eq!(v["data"]["truncated"], true);
@@ -457,10 +440,7 @@ mod tests {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "src/main.rs"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "src/main.rs"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -480,10 +460,7 @@ mod tests {
             "../",
         ] {
             let err = agent
-                .invoke(
-                    &ctx(),
-                    json!({"root": fx.root.to_string_lossy(), "path": bad}),
-                )
+                .invoke(&ctx(), json!({"root": ".", "path": bad}))
                 .await
                 .unwrap_err();
             assert!(
@@ -503,10 +480,7 @@ mod tests {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "/etc/passwd"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "/etc/passwd"}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
@@ -523,7 +497,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "link_escape/evil.txt"
                 }),
             )
@@ -540,7 +514,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "link_inside/main.rs"
                 }),
             )
@@ -562,7 +536,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "link_escape/evil.txt"
                 }),
             )
@@ -576,7 +550,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "link_inside/main.rs"
                 }),
             )
@@ -587,9 +561,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_must_be_one_of_the_allowed_roots() {
+    async fn root_outside_the_allowed_roots_is_refused() {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
+        // Absolute root arguments are refused outright (UI hygiene:
+        // no absolute path may reach a tool call or card).
         let err = agent
             .invoke(
                 &ctx(),
@@ -600,12 +576,16 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("relative path"), "got {err}");
         let err = agent
             .invoke(
                 &ctx(),
                 json!({
-                    "root": format!("{}/root/..", fx.tmp.path().to_string_lossy()),
+                    "root": "../outside",
                     "path": "src/main.rs"
                 }),
             )
@@ -616,13 +596,30 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": format!("{}/nope", fx.tmp.path().to_string_lossy()),
+                    "root": "nope",
                     "path": "src/main.rs"
                 }),
             )
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
+        assert!(err.to_string().contains("does not exist"), "got {err}");
+        // A relative root escaping through a symlink is denied after
+        // canonicalisation (the fixture plants `link_escape` → outside).
+        #[cfg(unix)]
+        {
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": "link_escape",
+                        "path": "evil.txt"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        }
     }
 
     #[tokio::test]
@@ -630,10 +627,7 @@ mod tests {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "bin/app.exe"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "bin/app.exe"}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)));
@@ -644,18 +638,12 @@ mod tests {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "src"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "src"}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "nope.txt"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "nope.txt"}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
@@ -668,10 +656,7 @@ mod tests {
         cfg.max_file_bytes = 8;
         let agent = ReadFileAgent::from_config(cfg);
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "big.txt"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "big.txt"}))
             .await
             .unwrap_err();
         let msg = err.to_string();
@@ -694,7 +679,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "lines.txt",
                     "start_line": 2,
                     "max_lines": 2
@@ -712,7 +697,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "lines.txt",
                     "start_line": 50
                 }),
@@ -735,10 +720,7 @@ mod tests {
         // Legacy whole-file read: over the 8-byte cap → error naming
         // the window escape hatch.
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "many.txt"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "many.txt"}))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("start_line"), "got: {err}");
@@ -748,7 +730,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "many.txt",
                     "start_line": 1,
                     "max_lines": 10
@@ -776,10 +758,7 @@ mod tests {
         std::fs::create_dir_all(fx.tmp.path().join("outside/target")).unwrap();
         std::fs::write(fx.tmp.path().join("outside/target/x.txt"), "x\n").unwrap();
         let agent = ListFilesAgent::from_config(cfg_for(&fx.root));
-        let out = agent
-            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
-            .await
-            .unwrap();
+        let out = agent.invoke(&ctx(), json!({"root": "."})).await.unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         let paths: Vec<&str> = v["data"]["entries"]
             .as_array()
@@ -797,10 +776,7 @@ mod tests {
         let mut cfg = cfg_for(&fx.root);
         cfg.detect_project_dirs = false;
         let agent = ListFilesAgent::from_config(cfg);
-        let out = agent
-            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
-            .await
-            .unwrap();
+        let out = agent.invoke(&ctx(), json!({"root": "."})).await.unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         let paths: Vec<&str> = v["data"]["entries"]
             .as_array()
@@ -824,10 +800,7 @@ mod tests {
         std::fs::write(fx.root.join("src/needle.rs"), "needle in src\n").unwrap();
         let agent = GrepFileAgent::from_config(cfg_for(&fx.root));
         let out = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "pattern": "needle"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "needle"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -845,7 +818,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "target/debug/gen.rs"
                 }),
             )
@@ -857,14 +830,10 @@ mod tests {
 
     #[tokio::test]
     async fn empty_allowed_roots_disables_the_feature() {
-        let fx = fixture();
         let agent = ReadFileAgent::from_config(LocalFsAgentConfig::default());
         assert!(!FsSandbox::new(&LocalFsAgentConfig::default()).is_enabled());
         let err = agent
-            .invoke(
-                &ctx(),
-                json!({"root": fx.root.to_string_lossy(), "path": "src/main.rs"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "src/main.rs"}))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("disabled"));
@@ -899,13 +868,46 @@ mod tests {
         let (extended, root) = resolve_root_arg(&c, &sb, None).unwrap();
         assert_eq!(root, canonical);
         assert!(extended.roots().contains(&canonical));
-        let (_e, root2) = resolve_root_arg(&c, &sb, Some(&canonical.to_string_lossy())).unwrap();
+        // An explicit RELATIVE root resolves against the sandbox root.
+        let (_e, root2) = resolve_root_arg(&c, &sb, Some(".")).unwrap();
         assert_eq!(root2, canonical);
+        let docs = fx.root.join("docs").canonicalize().unwrap();
+        let (_e, root2b) = resolve_root_arg(&c, &sb, Some("docs")).unwrap();
+        assert_eq!(root2b, docs);
+        // Escapes are refused: `..` lexically, absolute paths outright.
+        assert!(resolve_root_arg(&c, &sb, Some("../outside")).is_err());
         let outside = fx.tmp.path().join("outside").canonicalize().unwrap();
         assert!(resolve_root_arg(&c, &sb, Some(&outside.to_string_lossy())).is_err());
-        let (_e, root3) =
-            resolve_root_arg(&ctx(), &sb, Some(&canonical.to_string_lossy())).unwrap();
+        // Without a sandbox, a relative root resolves against the
+        // operator allowed roots.
+        let (_e, root3) = resolve_root_arg(&ctx(), &sb, Some(".")).unwrap();
         assert_eq!(root3, canonical);
+        let (_e, root4) = resolve_root_arg(&ctx(), &sb, Some("docs")).unwrap();
+        assert_eq!(root4, docs);
+    }
+
+    #[test]
+    fn resolve_root_arg_resolves_relative_args_and_refuses_absolute_ones() {
+        let fx = fixture();
+        let sb = FsSandbox::new(&cfg_for(&fx.root));
+        let canonical = fx.root.canonicalize().unwrap();
+        let c = ctx_with_sandbox(&canonical);
+        // A directory inside the active sandbox root, named relatively.
+        let docs = fx.root.join("docs").canonicalize().unwrap();
+        let (_e, root) = resolve_root_arg(&c, &sb, Some("docs")).unwrap();
+        assert_eq!(root, docs);
+        // Without a sandbox, the same relative arg resolves against
+        // the operator root.
+        let (_e, root2) = resolve_root_arg(&ctx(), &sb, Some("docs")).unwrap();
+        assert_eq!(root2, docs);
+        // Absolute paths are refused with the relative-path hint,
+        // whether or not a sandbox is active.
+        let no_sandbox = ctx();
+        for ctx_ref in [&c, &no_sandbox] {
+            let err =
+                resolve_root_arg(ctx_ref, &sb, Some(&canonical.to_string_lossy())).unwrap_err();
+            assert!(err.to_string().contains("relative path"), "got {err}");
+        }
     }
 
     #[test]
@@ -951,7 +953,7 @@ mod tests {
             v["data"]["content"].as_str().unwrap().contains("fn main"),
             "got: {v}"
         );
-        assert_eq!(v["data"]["root"], canonical.display().to_string());
+        assert_eq!(v["data"]["root"], "");
         // Same call without an active sandbox still fails closed.
         let err = agent
             .invoke(&ctx(), json!({ "path": "src/main.rs" }))
@@ -964,10 +966,8 @@ mod tests {
     fn confirmation_is_required_per_call() {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
-        let decision = agent.requires_confirmation(
-            &ctx(),
-            &json!({"root": fx.root.to_string_lossy(), "path": "src/main.rs"}),
-        );
+        let decision =
+            agent.requires_confirmation(&ctx(), &json!({"root": ".", "path": "src/main.rs"}));
         match decision {
             ConfirmationDecision::NeedsConfirmation { reason } => {
                 // Stage-2 baseline: the `ConfirmPolicy::OnRead` text
@@ -991,7 +991,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/nested/deep/new.rs",
                         "content": "pub fn new() {}\n"
                     }),
@@ -1017,7 +1017,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/main.rs",
                         "content": "evil\n"
                     }),
@@ -1038,7 +1038,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/main.rs",
                         "content": "replaced\n",
                         "overwrite": true
@@ -1063,7 +1063,7 @@ mod tests {
                     .invoke(
                         &ctx(),
                         json!({
-                            "root": fx.root.to_string_lossy(),
+                            "root": ".",
                             "path": bad,
                             "content": "x"
                         }),
@@ -1079,7 +1079,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "bin/new.exe",
                         "content": "x"
                     }),
@@ -1091,7 +1091,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src",
                         "content": "x",
                         "overwrite": true
@@ -1119,7 +1119,7 @@ mod tests {
                     .invoke(
                         &ctx(),
                         json!({
-                            "root": fx.root.to_string_lossy(),
+                            "root": ".",
                             "path": bad,
                             "content": "x",
                             "overwrite": true
@@ -1151,7 +1151,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "new.txt",
                         "content": secret
                     }),
@@ -1236,7 +1236,7 @@ mod tests {
             let decision = agent.requires_confirmation(
                 &ctx(),
                 &json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "src/new.rs",
                     "content": "abc"
                 }),
@@ -1267,7 +1267,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/main.rs",
                         "old_string": "hello",
                         "new_string": "goodbye"
@@ -1292,7 +1292,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "multi.txt",
                         "old_string": "ab",
                         "new_string": "X"
@@ -1319,7 +1319,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "multi.txt",
                         "old_string": "ab",
                         "new_string": "X",
@@ -1344,7 +1344,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/main.rs",
                         "old_string": "no-such-text",
                         "new_string": "x"
@@ -1364,7 +1364,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "nope.rs",
                         "old_string": "a",
                         "new_string": "b"
@@ -1386,7 +1386,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "../outside/evil.txt",
                         "old_string": "a",
                         "new_string": "b"
@@ -1402,7 +1402,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "bin/app.exe",
                         "old_string": "a",
                         "new_string": "b"
@@ -1415,7 +1415,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src",
                         "old_string": "a",
                         "new_string": "b"
@@ -1431,7 +1431,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "src/main.rs",
                         "old_string": "",
                         "new_string": "b"
@@ -1454,7 +1454,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "link_escape/evil.txt",
                         "old_string": "TOP",
                         "new_string": "X"
@@ -1477,7 +1477,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "run.sh",
                         "old_string": "hi",
                         "new_string": "bye"
@@ -1501,7 +1501,7 @@ mod tests {
                 .invoke(
                     &ctx(),
                     json!({
-                        "root": fx.root.to_string_lossy(),
+                        "root": ".",
                         "path": "README.md",
                         "old_string": "demo",
                         "new_string": "a-much-longer-replacement"
@@ -1528,7 +1528,7 @@ mod tests {
             let decision = agent.requires_confirmation(
                 &ctx(),
                 &json!({
-                    "root": fx.root.to_string_lossy(),
+                    "root": ".",
                     "path": "src/main.rs",
                     "old_string": "hello",
                     "new_string": "bye"

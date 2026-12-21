@@ -373,7 +373,7 @@ export function describeTool(name, args, resultSummary) {
         Number.isInteger(offset) && Number.isInteger(limit)
           ? `:${offset}-${offset + limit}`
           : "";
-      return `Read ${path}${window}`;
+      return `Read ${stripWorktreePrefix(path)}${window}`;
     }
     return "Read a file";
   }
@@ -392,13 +392,17 @@ export function describeTool(name, args, resultSummary) {
     }
     return "Search file contents";
   }
-  if (name === "local_find_file") {
+  if (name === "local_find") {
     const pattern = args && typeof args === "object" ? args.pattern : null;
-    return pattern ? `Find "${pattern}"` : "Find files";
+    const root = args && typeof args === "object" ? args.root : null;
+    if (pattern) {
+      return `Find "${pattern}"${root ? ` in ${stripWorktreePrefix(root)}` : ""}`;
+    }
+    return "Find files";
   }
   if (name === "local_list_files") {
     const root = args && typeof args === "object" ? args.root : null;
-    return root ? `List ${root}` : "List files";
+    return root ? `List ${stripWorktreePrefix(root)}` : "List files";
   }
   if (name === "local_exec") {
     const command = args && typeof args === "object" ? args.command : null;
@@ -407,6 +411,9 @@ export function describeTool(name, args, resultSummary) {
   }
   if (name === "search_tools") {
     const query = args && typeof args === "object" ? args.query : null;
+    if (typeof query === "string" && query.length > 60) {
+      return `Search tools: "${query.slice(0, 57)}…"`;
+    }
     return query ? `Search tools: "${query}"` : "Tool catalog search";
   }
   if (name.startsWith("github_")) {

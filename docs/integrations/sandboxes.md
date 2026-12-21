@@ -93,8 +93,9 @@ them.
 
 The granular `local_*` tools are unchanged in name; `root` becomes
 **optional** on all of them when a sandbox is active (defaults to the
-sandbox root; an explicit `root` must equal it for `local_exec` and
-may be any allowed root for the fs tools):
+sandbox root; an explicit `root` is a RELATIVE path resolved against the
+sandbox root — for example `worktrees/<id>` names the session worktree —
+and absolute paths are refused):
 
 | Tool | Change in sandbox mode |
 | --- | --- |
@@ -448,8 +449,10 @@ All four `FsSandbox` layers apply to every `local_*` call, with the
 active sandbox root unioned into the allowed roots (or the single
 root, for `local_exec`):
 
-1. **Root confinement** — `root` must canonicalise to exactly one
-   allowed root (component-wise equality).
+1. **Root confinement** — `root` is a RELATIVE path resolved against the
+   active sandbox root (or the allowed roots without a sandbox); absolute
+   paths are refused, and the canonicalised result must stay inside the
+   allowed roots (component-wise `starts_with`).
 2. **Lexical validation** — `path` must be relative; `..`, absolute
    paths, control chars, and components starting with `~` or `$` are
    refused before any filesystem access (no tilde/env expansion exists

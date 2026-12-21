@@ -1,7 +1,7 @@
 import { safeStr, safeNum, formatToolDuration } from "/static/chat/text.js";
 
 export function stripWorktreePrefix(path) {
-  const m = String(path).match(/^worktrees\/[^/]+\/(.+)$/);
+  const m = String(path).match(/(?:^|\/)worktrees\/[^/]+\/(.+)$/);
   return m ? m[1] : String(path);
 }
 

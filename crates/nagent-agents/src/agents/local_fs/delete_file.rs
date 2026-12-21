@@ -158,7 +158,7 @@ impl Agent for DeleteFileAgent {
             .map_err(|e| AgentError::AgentFailed(format!("cannot delete `{path_arg}`: {e}")))?;
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "path": path_arg,
             "deleted": true,
             "size_bytes": size,
@@ -208,10 +208,7 @@ mod tests {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "path": "src/old.rs"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "src/old.rs"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -226,18 +223,9 @@ mod tests {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
         for (args, expect_sandbox) in [
-            (
-                json!({"root": tmp.0.to_string_lossy(), "path": "src"}),
-                false,
-            ),
-            (
-                json!({"root": tmp.0.to_string_lossy(), "path": "../outside.txt"}),
-                false,
-            ),
-            (
-                json!({"root": tmp.0.to_string_lossy(), "path": "nope.txt"}),
-                false,
-            ),
+            (json!({"root": ".", "path": "src"}), false),
+            (json!({"root": ".", "path": "../outside.txt"}), false),
+            (json!({"root": ".", "path": "nope.txt"}), false),
         ] {
             let err = a.invoke(&ctx(), args).await.unwrap_err();
             assert!(
@@ -258,10 +246,7 @@ mod tests {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
         let err = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "path": "link.txt"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "path": "link.txt"}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
@@ -273,10 +258,7 @@ mod tests {
     async fn delete_requires_confirmation() {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
-        let decision = a.requires_confirmation(
-            &ctx(),
-            &json!({"root": tmp.0.to_string_lossy(), "path": "src/old.rs"}),
-        );
+        let decision = a.requires_confirmation(&ctx(), &json!({"root": ".", "path": "src/old.rs"}));
         match decision {
             ConfirmationDecision::NeedsConfirmation { reason } => {
                 // Stage-2 baseline: the reason is the declarative

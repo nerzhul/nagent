@@ -177,7 +177,7 @@ impl Agent for ListFilesAgent {
         });
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "glob": parsed.glob,
             "count": entries.len(),
             "truncated": truncated,

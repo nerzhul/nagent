@@ -213,7 +213,7 @@ impl Agent for ReadFileAgent {
             let content = String::from_utf8_lossy(&buf).into_owned();
             let returned_lines = content.lines().count() as u64;
             return Ok(ok(json!({
-                "root": root.display().to_string(),
+                "root": parsed.root.as_deref().unwrap_or(""),
                 "path": path_arg,
                 "size_bytes": size,
                 "returned_bytes": buf.len(),
@@ -259,7 +259,7 @@ impl Agent for ReadFileAgent {
         }
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "path": path_arg,
             "size_bytes": size,
             "returned_bytes": content.len(),

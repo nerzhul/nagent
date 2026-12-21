@@ -39,8 +39,11 @@ fenced.
 
 The tools can **never read outside the configured roots**:
 
-1. `root` must canonicalise to exactly one of the
-   operator-configured `allowed_roots` — anything else is refused.
+1. `root` is a RELATIVE path resolved against the active sandbox root
+   (without a sandbox: against the operator-configured `allowed_roots`,
+   exactly one match required). Absolute paths are refused — they would
+   leak server-side layout into tool calls and UI cards. The resolved
+   path is canonicalised and must stay inside the allowed roots.
 2. `path` is validated lexically first: absolute paths, `..`
    components and control characters are rejected before any
    filesystem access.

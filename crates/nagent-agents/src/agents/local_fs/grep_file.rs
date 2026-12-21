@@ -274,7 +274,7 @@ impl Agent for GrepFileAgent {
         }
 
         Ok(ok(json!({
-            "root": root.display().to_string(),
+            "root": parsed.root.as_deref().unwrap_or(""),
             "pattern": pattern,
             "glob": parsed.glob,
             "context": context,
@@ -363,10 +363,7 @@ mod tests {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "needle"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "needle"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -386,7 +383,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "pattern": "needle",
                     "glob": "**/*.rs",
                 }),
@@ -407,7 +404,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "pattern": "needle",
                     "max_matches": 1,
                 }),
@@ -427,10 +424,7 @@ mod tests {
         // `a.b` as a regex would match `axb`; as a literal it must
         // match only the literal `a.b` line occurrence.
         let out = a
-            .invoke(
-                &ctx(),
-                json!({"root": tmp.0.to_string_lossy(), "pattern": "a.b"}),
-            )
+            .invoke(&ctx(), json!({"root": ".", "pattern": "a.b"}))
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -448,7 +442,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "pattern": "needle",
                     "glob": "src/*.rs",
                     "context": 1,
@@ -480,7 +474,7 @@ mod tests {
             .invoke(
                 &ctx(),
                 json!({
-                    "root": tmp.0.to_string_lossy(),
+                    "root": ".",
                     "pattern": "needle",
                     "glob": "two.rs",
                     "context": 1,
@@ -503,10 +497,7 @@ mod tests {
     async fn grep_requires_non_empty_pattern() {
         let tmp = Tmp::new();
         let a = agent(&tmp.0);
-        for bad in [
-            json!({"root": tmp.0.to_string_lossy()}),
-            json!({"root": tmp.0.to_string_lossy(), "pattern": ""}),
-        ] {
+        for bad in [json!({"root": "."}), json!({"root": ".", "pattern": ""})] {
             let err = a.invoke(&ctx(), bad).await.unwrap_err();
             assert!(matches!(err, AgentError::InvalidArguments(_)));
         }
