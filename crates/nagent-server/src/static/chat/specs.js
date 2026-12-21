@@ -3,6 +3,7 @@ import { store } from "/static/store.js";
 import { markdownToHtml } from "/static/vue-components.js";
 import { getPlanMode, setPlanMode } from "/static/chat/plan-mode.js";
 import { streamReply } from "/static/chat/stream.js";
+import { appendTurnChild } from "/static/chat/turn-blocks.js";
 
 let specs = [];
 let sid = null;
@@ -111,6 +112,9 @@ async function decide(spec, decision) {
       showError(body?.error || `decision failed (${resp.status})`);
       return false;
     }
+    document
+      .querySelectorAll(`.chat-spec-gate-card[data-spec-id="${CSS.escape(spec.id || "")}"]`)
+      .forEach((el) => el.remove());
     await hydrate();
     return true;
   } catch (e) {
@@ -159,10 +163,47 @@ function renderGateActions(container, spec) {
       ? "Approve & start implementation"
       : "Approve & continue";
   container.append(
-    mk("Approve", "primary", () => decide(spec, "approve")),
+    mk(continueLabel, "primary", () => approveAndContinue(spec)),
+    mk("Approve", "ghost", () => decide(spec, "approve")),
     mk("Reject", "danger", () => decide(spec, "reject")),
-    mk(continueLabel, "ghost", () => approveAndContinue(spec)),
   );
+}
+
+export function buildSpecGateCard(spec) {
+  const card = document.createElement("div");
+  card.className = "chat-spec-gate-card";
+  card.dataset.specId = spec.id || "";
+
+  const header = document.createElement("div");
+  header.className = "chat-spec-gate-card__header";
+  const glyph = document.createElement("span");
+  glyph.className = "chat-spec-gate-card__glyph";
+  glyph.textContent = "📋";
+  const title = document.createElement("span");
+  title.className = "chat-spec-gate-card__title";
+  title.textContent = spec.title || "(untitled)";
+  const stage = document.createElement("span");
+  stage.className = "chat-spec-gate-card__stage";
+  stage.textContent = stageText(spec.stage);
+  header.append(glyph, title, stage);
+
+  const actions = document.createElement("div");
+  actions.className = "chat-spec-gate-card__actions";
+  renderGateActions(actions, spec);
+
+  card.append(header, actions);
+  return card;
+}
+
+export function renderSpecGateCard(assistantEl, spec) {
+  if (!assistantEl || !spec) return null;
+  const existing = assistantEl.querySelector(
+    `.chat-spec-gate-card[data-spec-id="${CSS.escape(spec.id || "")}"]`,
+  );
+  if (existing) existing.remove();
+  const card = buildSpecGateCard(spec);
+  appendTurnChild(assistantEl, card);
+  return card;
 }
 
 function renderPop() {

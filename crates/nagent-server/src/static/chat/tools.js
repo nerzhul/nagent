@@ -21,6 +21,7 @@ import {
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
 import { mountToolCard } from "/static/vue-components.js";
 import { appendTurnChild, ensureTurnBlocks } from "/static/chat/turn-blocks.js";
+import { renderSpecGateCard } from "/static/chat/specs.js";
 
 const setStreamState = (...a) => chatRuntime.deps.setStreamState(...a);
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
@@ -637,6 +638,26 @@ export function resolveToolBubble(
       }
     }
 
+    if (ok && name === "spec_write") {
+      try {
+        const parsed = JSON.parse(content);
+        const data = parsed && parsed.data;
+        if (data && data.review_opened === true) {
+          const assistantEl = findAssistantBubble(entry);
+          if (assistantEl) {
+            renderSpecGateCard(assistantEl, {
+              id: data.spec_id || "",
+              title: data.title || "",
+              stage: data.stage || "spec_review",
+            });
+            scrollMessagesToBottom();
+          }
+        }
+      } catch (e) {
+        console.warn("spec gate card render failed:", e);
+      }
+    }
+
     if (ok && name === "shortcut_create_story") {
       try {
         const parsed = JSON.parse(content);
@@ -646,6 +667,11 @@ export function resolveToolBubble(
       } catch (e) {
         console.warn("story preview render failed:", e);
       }
+    }
+
+    if (ok && (name === "local_write_file" || name === "local_edit_file"
+        || name === "local_delete_file" || name === "local_git_worktree")) {
+      document.dispatchEvent(new CustomEvent("nagent:worktree-updated"));
     }
     updateToolsChip(findAssistantBubble(entry));
   }

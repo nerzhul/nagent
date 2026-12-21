@@ -485,6 +485,13 @@ export async function renderHistory(sessionId) {
   if (!sessionId) return;
   await loadSessionIntoStore(sessionId);
   refreshExportMenuVisibility(activeSessionId() || sessionId);
+  await nextTick();
+  scrollMessagesToBottom();
+  requestAnimationFrame(() => {
+    scrollMessagesToBottom();
+    setTimeout(scrollMessagesToBottom, 100);
+    setTimeout(scrollMessagesToBottom, 300);
+  });
 }
 
 export async function renderModelNotFoundIfApplicable(assistantEl, err) {

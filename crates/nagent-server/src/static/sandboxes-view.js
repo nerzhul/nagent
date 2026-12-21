@@ -601,7 +601,7 @@ function diffLineClass(prefix) {
   return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
 }
 
-function renderDiffBody(host, d, download) {
+function renderDiffBody(host, d, download, commitUrl = null) {
   host.textContent = "";
   const header = document.createElement("div");
   header.className = "sandbox-diff-header";
@@ -616,6 +616,16 @@ function renderDiffBody(host, d, download) {
   dlBtn.textContent = "Download patch";
   dlBtn.addEventListener("click", download);
   header.appendChild(dlBtn);
+  if (commitUrl) {
+    const commitBtn = document.createElement("button");
+    commitBtn.type = "button";
+    commitBtn.className = "ghost";
+    commitBtn.textContent = "Commit…";
+    commitBtn.addEventListener("click", () => {
+      openCommitDialog(commitUrl, (d && Array.isArray(d.files) ? d.files : []));
+    });
+    header.appendChild(commitBtn);
+  }
   host.appendChild(header);
 
   const files = (d && Array.isArray(d.files) ? d.files : []);
@@ -625,9 +635,11 @@ function renderDiffBody(host, d, download) {
     p.textContent = `No changes against base ${d && d.base ? d.base : "HEAD"}.`;
     host.appendChild(p);
   }
+  const collapseDefault = files.length > 3;
   for (const f of files) {
     const fileDiv = document.createElement("div");
     fileDiv.className = "sandbox-diff-file";
+    if (collapseDefault) fileDiv.dataset.collapsed = "true";
     const head = document.createElement("div");
     head.className = "sandbox-diff-file-head";
     const code = document.createElement("code");
@@ -637,6 +649,10 @@ function renderDiffBody(host, d, download) {
     meta.className = "sandbox-diff-file-meta";
     meta.textContent = `${f.status} +${f.added} -${f.deleted}`;
     head.appendChild(meta);
+    head.addEventListener("click", () => {
+      const collapsed = fileDiv.dataset.collapsed === "true";
+      fileDiv.dataset.collapsed = collapsed ? "false" : "true";
+    });
     fileDiv.appendChild(head);
     const pre = document.createElement("pre");
     pre.className = "sandbox-diff-hunks";
@@ -662,6 +678,144 @@ function renderDiffBody(host, d, download) {
     p.textContent = "Diff truncated at the server cap.";
     host.appendChild(p);
   }
+}
+
+function openCommitDialog(commitUrl, files) {
+  const overlay = document.createElement("div");
+  overlay.className = "drawer";
+  overlay.dataset.open = "true";
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "drawer__scrim";
+  scrim.setAttribute("aria-label", "Close");
+  const panel = document.createElement("aside");
+  panel.className = "drawer__panel drawer__panel--narrow";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-label", "Commit changes");
+  panel.style.transform = "none";
+  panel.style.visibility = "visible";
+
+  const head = document.createElement("header");
+  head.className = "drawer__head";
+  const titleEl = document.createElement("h2");
+  titleEl.className = "drawer__title";
+  titleEl.textContent = "Commit changes";
+  head.appendChild(titleEl);
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "drawer__close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  head.appendChild(closeBtn);
+  panel.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "drawer__body";
+  panel.appendChild(body);
+
+  const fileList = document.createElement("div");
+  fileList.className = "commit-file-list";
+  const checkboxes = [];
+  for (const f of files) {
+    const label = document.createElement("label");
+    label.className = "commit-file-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = true;
+    cb.value = f.path;
+    checkboxes.push(cb);
+    label.appendChild(cb);
+    const pathSpan = document.createElement("code");
+    pathSpan.textContent = f.path;
+    label.appendChild(pathSpan);
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "sandbox-diff-file-meta";
+    metaSpan.textContent = `${f.status} +${f.added} -${f.deleted}`;
+    label.appendChild(metaSpan);
+    fileList.appendChild(label);
+  }
+  body.appendChild(fileList);
+
+  const msgLabel = document.createElement("label");
+  msgLabel.className = "commit-message-label";
+  msgLabel.textContent = "Commit message";
+  const msgInput = document.createElement("textarea");
+  msgInput.className = "commit-message-input";
+  msgInput.rows = 4;
+  msgInput.placeholder = "feat: describe the change…";
+  msgInput.maxLength = 2000;
+  msgLabel.appendChild(msgInput);
+  body.appendChild(msgLabel);
+
+  const status = document.createElement("p");
+  status.className = "prs-status";
+  body.appendChild(status);
+
+  const actions = document.createElement("div");
+  actions.className = "commit-dialog-actions";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "ghost";
+  cancelBtn.textContent = "Cancel";
+  const commitBtn = document.createElement("button");
+  commitBtn.type = "button";
+  commitBtn.className = "ghost";
+  commitBtn.textContent = "Commit";
+  actions.appendChild(cancelBtn);
+  actions.appendChild(commitBtn);
+  body.appendChild(actions);
+
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKeydown, true);
+  };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+  };
+  scrim.addEventListener("click", close);
+  closeBtn.addEventListener("click", close);
+  cancelBtn.addEventListener("click", close);
+  document.addEventListener("keydown", onKeydown, true);
+
+  commitBtn.addEventListener("click", async () => {
+    const selected = checkboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+    const message = msgInput.value.trim();
+    if (!selected.length) {
+      status.dataset.state = "error";
+      status.textContent = "Select at least one file.";
+      return;
+    }
+    if (!message) {
+      status.dataset.state = "error";
+      status.textContent = "Commit message is required.";
+      return;
+    }
+    commitBtn.disabled = true;
+    status.dataset.state = "";
+    status.textContent = "Committing…";
+    try {
+      const resp = await apiFetch(commitUrl, "POST", {
+        files: selected,
+        message,
+      });
+      status.dataset.state = "ok";
+      status.textContent = `Committed ${resp.sha ? resp.sha.slice(0, 12) : ""}`;
+      setTimeout(close, 1200);
+    } catch (err) {
+      status.dataset.state = "error";
+      status.textContent = `Commit failed: ${err.message}`;
+      commitBtn.disabled = false;
+    }
+  });
+
+  overlay.appendChild(scrim);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  msgInput.focus();
 }
 
 async function downloadPatch(sb, url, name) {
@@ -694,7 +848,7 @@ function closeActiveDrawer() {
   closeDrawerRoot(state.overlay, { remove: true });
 }
 
-function makeDrawer(title, subtitle) {
+function makeDrawer(title, subtitle, opts = {}) {
   closeActiveDrawer();
   const overlay = document.createElement("div");
   overlay.className = "drawer";
@@ -706,7 +860,7 @@ function makeDrawer(title, subtitle) {
   scrim.tabIndex = -1;
   scrim.setAttribute("aria-label", "Close");
   const panel = document.createElement("aside");
-  panel.className = "drawer__panel";
+  panel.className = opts.wide ? "drawer__panel drawer__panel--wide" : "drawer__panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
   panel.setAttribute("aria-label", title);
@@ -733,7 +887,9 @@ function makeDrawer(title, subtitle) {
   panel.appendChild(head);
 
   const body = document.createElement("div");
-  body.className = "drawer__body sandbox-diff-drawer-body";
+  body.className = opts.bodyClass
+    ? `drawer__body ${opts.bodyClass}`
+    : "drawer__body";
   panel.appendChild(body);
 
   const state = { overlay, onKeydown: null };
@@ -757,8 +913,11 @@ function makeDrawer(title, subtitle) {
   return { body };
 }
 
-function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName }) {
-  const { body } = makeDrawer(title, subtitle);
+function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitUrl = null }) {
+  const { body } = makeDrawer(title, subtitle, {
+    wide: true,
+    bodyClass: "sandbox-diff-drawer-body",
+  });
   const loading = document.createElement("p");
   loading.className = "prs-status";
   loading.textContent = "Loading diff…";
@@ -766,7 +925,7 @@ function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName }) {
 
   apiFetch(url, "GET")
     .then((d) => {
-      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName));
+      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName), commitUrl);
     })
     .catch((err) => {
       body.textContent = "";
@@ -1009,6 +1168,7 @@ function renderChatWorktrees(tbody, sb, list) {
       url: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/diff`,
       patchUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/diff?format=patch`,
       patchName: `${w.dest}-chat-worktree.patch`,
+      commitUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/commit`,
     }));
     actionsTd.appendChild(diffBtn);
     const syncBtn = document.createElement("button");
@@ -1405,6 +1565,7 @@ async function openChatWorktreeDiff() {
       url: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/diff`,
       patchUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/diff?format=patch`,
       patchName: `${w.dest}-chat-worktree.patch`,
+      commitUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/commit`,
     });
     return true;
   } catch (_e) {
@@ -1511,6 +1672,10 @@ function wire() {
       refreshSandboxes().catch((err) => setStatus(`Could not load sandboxes: ${err.message}`, true));
     }
     if (e.detail && e.detail.mode === "discussion") void loadSessionSandbox();
+  });
+
+  document.addEventListener("nagent:worktree-updated", () => {
+    if (enabled && cachedSessionId) void refreshWorktreeIcon(cachedSessionId);
   });
 }
 

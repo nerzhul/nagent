@@ -2046,8 +2046,7 @@ select, input[type="checkbox"] {
   top: calc(100% + 6px);
   right: 0;
   z-index: 70;
-  width: 24rem;
-  max-width: 92vw;
+  width: min(42rem, 92vw);
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -2172,7 +2171,7 @@ select, input[type="checkbox"] {
 }
 
 .chat-specs-doc-body {
-  max-height: 18rem;
+  max-height: 50vh;
   overflow-y: auto;
   font-size: 0.82rem;
   line-height: 1.45;
@@ -2845,6 +2844,56 @@ select, input[type="checkbox"] {
 
 .chat-message__tool-usage[open] > .chat-tool-bubble {
   margin-top: 0.25rem;
+}
+
+.chat-spec-gate-card {
+  align-self: flex-start;
+  margin: 0.15rem 0 0.6rem 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent, #4f8cff);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  color: var(--fg);
+  max-width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--fg) 2%, transparent), 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.chat-spec-gate-card__header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.chat-spec-gate-card__glyph {
+  flex: 0 0 auto;
+}
+
+.chat-spec-gate-card__title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-spec-gate-card__stage {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--accent, #4f8cff);
+  font-weight: 600;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.chat-spec-gate-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .chat-weather-card {
@@ -6767,7 +6816,7 @@ kbd {
   right: 0;
 }
 
-#chat-form > .chat-model::before {
+#chat-form > #chat-model-wrap::before {
   content: "📦";
   font-size: 0.95rem;
   line-height: 1;
@@ -9827,6 +9876,10 @@ select {
   width: min(360px, 100vw);
 }
 
+.drawer__panel--wide {
+  width: min(960px, 92vw);
+}
+
 @starting-style {
   .drawer[data-open="true"] .drawer__panel {
     transform: translateX(100%);
@@ -9836,7 +9889,8 @@ select {
   }
 }
 @media (max-width: 640px) {
-  .drawer__panel {
+  .drawer__panel,
+  .drawer__panel--wide {
     width: 100vw;
     border-left: 0;
   }
@@ -10282,8 +10336,10 @@ select {
 .sandbox-diff-drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 1rem;
   overflow-y: auto;
+  overflow-x: auto;
+  padding: 1.25rem 1.5rem 2rem;
 }
 
 .sandbox-detail-tabs {
@@ -10386,10 +10442,29 @@ select {
 .sandbox-diff-file-head {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 0.5rem;
   padding: 0.25rem 0.5rem;
   background: var(--bg-elev-2);
   font-size: 0.8rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sandbox-diff-file-head::before {
+  content: "▾";
+  color: var(--fg-mute);
+  font-size: 0.7rem;
+  flex: none;
+  transition: transform 120ms ease;
+}
+
+.sandbox-diff-file[data-collapsed="true"] .sandbox-diff-file-head::before {
+  transform: rotate(-90deg);
+}
+
+.sandbox-diff-file[data-collapsed="true"] .sandbox-diff-hunks {
+  display: none;
 }
 
 .sandbox-diff-file-meta {
@@ -10400,7 +10475,6 @@ select {
 .sandbox-diff-hunks {
   margin: 0;
   padding: 0.4rem 0.5rem;
-  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.35;
@@ -10420,6 +10494,68 @@ select {
 .sandbox-diff-empty {
   color: var(--fg-mute);
   font-size: 0.85rem;
+}
+
+.commit-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: 20rem;
+  overflow-y: auto;
+  margin-bottom: 0.75rem;
+}
+
+.commit-file-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.commit-file-row:hover {
+  background: var(--bg-elev-2);
+}
+
+.commit-file-row code {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-message-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--fg-mute);
+  margin-bottom: 0.75rem;
+}
+
+.commit-message-input {
+  width: 100%;
+  padding: 0.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+.commit-message-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.commit-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .toast-root {

@@ -280,10 +280,11 @@ const ComposerView = {
     </div>
     <div class="chat-model" id="chat-preset-wrap" hidden>
       <span class="chat-model-label">Preset</span>
-      <select id="chat-prompt-preset" data-combo-skip
+      <select id="chat-prompt-preset" hidden data-combo-skip
               title="System prompt preset prepended to the next message">
         <option value="">None</option>
       </select>
+      <div id="chat-preset-combo"></div>
     </div>
     <button id="chat-location-pill" type="button" class="chat-location-pill"
             hidden aria-label="Share your approximate location with the LLM">
