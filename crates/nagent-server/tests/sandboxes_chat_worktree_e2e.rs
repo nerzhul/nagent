@@ -905,3 +905,180 @@ async fn deleting_the_chat_session_cascades_the_worktree() {
         "the session delete must remove the worktree directory"
     );
 }
+
+#[tokio::test]
+async fn chat_worktree_commit_over_http() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-commit").await;
+    let base_sha = make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "create: {body}");
+
+    let wt = root.join("worktrees").join(session.to_string());
+    assert!(wt.exists(), "worktree exists");
+
+    std::fs::write(wt.join("file.txt"), "changed\n").unwrap();
+    std::fs::write(wt.join("new_file.txt"), "new\n").unwrap();
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/commit"),
+        Some(serde_json::json!({
+            "files": ["file.txt", "new_file.txt"],
+            "message": "test commit from e2e",
+        })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "commit: {body}");
+    assert_eq!(body["ok"], true, "{body}");
+    let sha = body["sha"].as_str().expect("sha in response");
+    assert_ne!(sha, base_sha, "commit sha differs from base");
+    assert_eq!(sha.len(), 40, "sha is a full hex hash");
+
+    let head = git(&wt, &["rev-parse", "HEAD"]);
+    assert_eq!(head, sha, "HEAD matches returned sha");
+
+    let log = git(&wt, &["log", "--format=%s", "-1"]);
+    assert_eq!(log, "test commit from e2e", "commit message matches");
+
+    let status_output = git(&wt, &["status", "--porcelain"]);
+    assert!(
+        status_output.is_empty(),
+        "working tree clean after commit: {status_output}"
+    );
+}
+
+#[tokio::test]
+async fn chat_worktree_commit_rejects_empty_message() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-commit-err").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/commit"),
+        Some(serde_json::json!({
+            "files": ["file.txt"],
+            "message": "",
+        })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn chat_worktree_commit_rejects_empty_files() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-commit-err2").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/commit"),
+        Some(serde_json::json!({
+            "files": [],
+            "message": "valid message",
+        })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn chat_worktree_commit_rejects_path_traversal() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-commit-err3").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/commit"),
+        Some(serde_json::json!({
+            "files": ["../escape.txt"],
+            "message": "valid message",
+        })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn chat_worktree_commit_cross_user_is_not_found() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-commit-xuser").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/commit"),
+        Some(serde_json::json!({
+            "files": ["file.txt"],
+            "message": "cross-user attempt",
+        })),
+        &h.bearer_b,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -13,6 +13,9 @@
 //! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/sync` —
 //!   fetch + rebase a chat-session worktree onto the fresh upstream;
 //!   a conflict leaves the rebase stopped for the chat session to fix
+//! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
+//!   stage named files + create a local commit authored by the caller;
+//!   never pushed (AGENTS.md §7)
 //! - `GET    /v1/chat/session/{sid}`          — `{id, sandbox_id}` of the session
 //! - `PATCH  /v1/chat/session/{sid} {sandbox}` — attach/detach a sandbox to the session
 //!
@@ -1124,6 +1127,57 @@ pub async fn chat_worktree_checkpoints_handler(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CommitBody {
+    pub files: Vec<String>,
+    pub message: String,
+}
+
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
+/// stage the named files and create a local commit in the chat
+/// worktree, authored by the caller (name + email from the auth
+/// record, passed per-command). Local git only, never pushed
+/// (AGENTS.md §7). CSRF + write capability; audit
+/// `sandbox_chat_worktree_commit_ok` / `_failed`.
+pub async fn chat_worktree_commit_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    Json(body): Json<CommitBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    match super::chat_worktree::commit(
+        &store,
+        sb,
+        user.id,
+        session_id,
+        Some(id),
+        &super::chat_worktree::CommitRequest {
+            files: &body.files,
+            message: &body.message,
+            user_name: &user.display_name,
+            user_email: &user.email,
+        },
+    )
+    .await
+    {
+        Ok(sha) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_commit_ok");
+            Ok(Json(json!({ "ok": true, "sha": sha })).into_response())
+        }
+        Err(e) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_commit_failed");
+            Err(chat_worktree_err(&e))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RestoreCheckpointBody {
     pub sha: String,
 }
@@ -1310,6 +1364,10 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/sync",
             post(chat_worktree_sync_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/commit",
+            post(chat_worktree_commit_handler),
         )
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints",

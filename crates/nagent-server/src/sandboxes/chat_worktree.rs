@@ -301,6 +301,108 @@ pub async fn diff(
     .map_err(ChatWorktreeError::BadRequest)
 }
 
+const MAX_COMMIT_MESSAGE_CHARS: usize = 2_000;
+
+/// Validate one path argument for `git add`: relative, no `..`, no
+/// leading dash (option injection), no control characters.
+fn validate_commit_path(path: &str) -> Result<(), ChatWorktreeError> {
+    let p = path.trim();
+    if p.is_empty() || p.starts_with('-') || p.starts_with('/') {
+        return Err(ChatWorktreeError::BadRequest(format!(
+            "invalid path `{path}`"
+        )));
+    }
+    if p.split('/').any(|seg| seg == "..") {
+        return Err(ChatWorktreeError::BadRequest(format!(
+            "path `{path}` escapes the worktree"
+        )));
+    }
+    if p.chars().any(|c| c.is_control()) {
+        return Err(ChatWorktreeError::BadRequest(format!(
+            "invalid path `{path}`"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct CommitRequest<'a> {
+    pub files: &'a [String],
+    pub message: &'a str,
+    pub user_name: &'a str,
+    pub user_email: &'a str,
+}
+
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
+/// stage the named files and create a local commit authored by the
+/// caller (identity passed per-command; the scrubbed `git_wt` env
+/// carries no gitconfig). Local git verbs only, never pushed
+/// (AGENTS.md §7). Returns the new HEAD sha.
+pub async fn commit(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+    req: &CommitRequest<'_>,
+) -> Result<String, ChatWorktreeError> {
+    let message = req.message.trim();
+    if message.is_empty() {
+        return Err(ChatWorktreeError::BadRequest(
+            "commit message must not be empty".into(),
+        ));
+    }
+    if message.chars().count() > MAX_COMMIT_MESSAGE_CHARS {
+        return Err(ChatWorktreeError::BadRequest(format!(
+            "commit message exceeds {MAX_COMMIT_MESSAGE_CHARS} chars"
+        )));
+    }
+    if req.files.is_empty() {
+        return Err(ChatWorktreeError::BadRequest(
+            "no files selected for commit".into(),
+        ));
+    }
+    for f in req.files {
+        validate_commit_path(f)?;
+    }
+    let name = req.user_name.trim();
+    let email = req.user_email.trim();
+    if name.is_empty()
+        || email.is_empty()
+        || name.chars().any(|c| c.is_control())
+        || email.chars().any(|c| c.is_control())
+    {
+        return Err(ChatWorktreeError::BadRequest(
+            "invalid committer identity".into(),
+        ));
+    }
+    let resolved = resolve_worktree(store, sb, user_id, session_id, expected_sandbox).await?;
+    if !resolved.write {
+        return Err(ChatWorktreeError::Conflict(
+            "sandbox is read-only for this session".into(),
+        ));
+    }
+    let mut add_args: Vec<&str> = vec!["add", "--"];
+    for f in req.files {
+        add_args.push(f.as_str());
+    }
+    worktree::git_wt(&resolved.wt, &add_args)
+        .await
+        .map_err(ChatWorktreeError::BadRequest)?;
+    let name_arg = format!("user.name={name}");
+    let email_arg = format!("user.email={email}");
+    worktree::git_wt(
+        &resolved.wt,
+        &["-c", &name_arg, "-c", &email_arg, "commit", "-m", message],
+    )
+    .await
+    .map_err(ChatWorktreeError::BadRequest)?;
+    let sha = worktree::git_wt(&resolved.wt, &["rev-parse", "HEAD"])
+        .await
+        .map_err(ChatWorktreeError::Internal)?;
+    Ok(sha.trim().to_string())
+}
+
 /// The resolved pieces every chat-worktree read/mutation needs: the
 /// sandbox root, the canonical `git/` dir, the binding row (repo
 /// `dest` + creation base) and the canonicalised, root-confined
@@ -547,5 +649,51 @@ impl nagent_agents::agents::ChatWorktreeSource for ChatWorktreeService {
         tool_remove(&self.store, &self.sandboxes, user_id, session_id)
             .await
             .map_err(service_err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_commit_path_accepts_relative_paths() {
+        assert!(validate_commit_path("file.txt").is_ok());
+        assert!(validate_commit_path("src/main.rs").is_ok());
+        assert!(validate_commit_path("a/b/c/d.txt").is_ok());
+        assert!(validate_commit_path("./file.txt").is_ok());
+        assert!(validate_commit_path("file with spaces.txt").is_ok());
+    }
+
+    #[test]
+    fn validate_commit_path_rejects_empty() {
+        assert!(validate_commit_path("").is_err());
+        assert!(validate_commit_path("   ").is_err());
+    }
+
+    #[test]
+    fn validate_commit_path_rejects_absolute() {
+        assert!(validate_commit_path("/etc/passwd").is_err());
+        assert!(validate_commit_path("/abs/path").is_err());
+    }
+
+    #[test]
+    fn validate_commit_path_rejects_option_injection() {
+        assert!(validate_commit_path("--help").is_err());
+        assert!(validate_commit_path("-rf").is_err());
+    }
+
+    #[test]
+    fn validate_commit_path_rejects_parent_traversal() {
+        assert!(validate_commit_path("../secret").is_err());
+        assert!(validate_commit_path("foo/../../bar").is_err());
+        assert!(validate_commit_path("a/../b").is_err());
+    }
+
+    #[test]
+    fn validate_commit_path_rejects_control_chars() {
+        assert!(validate_commit_path("file\n.txt").is_err());
+        assert!(validate_commit_path("file\t.txt").is_err());
+        assert!(validate_commit_path("file\0.txt").is_err());
     }
 }
