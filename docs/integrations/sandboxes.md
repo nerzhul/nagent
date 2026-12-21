@@ -4,6 +4,9 @@ Per-user filesystem **dev sandboxes** (plan 1796759253278, the baseline
 migration). Each authenticated user can create named sandboxes
 from the **Sandboxes** tab; the on-disk root lives under the
 operator-configured `base_dir` as `<base_dir>/<user_id>/<sandbox_id>`.
+API responses never carry that absolute path: the `root` field of the
+sandbox JSON is relative to `base_dir` (`<user_id>/<sandbox_id>`), and
+project-map responses relativize their `root` the same way.
 A sandbox can be attached to a **chat session** (the sandbox icon
 dropdown in the chat header, persisted in `chat_sessions.sandbox_id`,
 sent as `body.sandbox` — an id only, never a path) or to a **task**
@@ -121,12 +124,14 @@ root, `FsSandbox::extend` in `resolve_root_arg`), so the sandbox path
 must NOT be duplicated into `[agents.local_fs].allowed_roots`. The
 cargo features must still be compiled in for the write/exec tools.
 
-A server-side ephemeral system block tells the LLM the active sandbox
-root and that it may omit `root`:
+A server-side ephemeral system block tells the LLM a sandbox is
+active and that it may omit `root`. The absolute root is never
+named — server-side paths must not reach the model (UI hygiene) —
+and the block states the relative-path contract:
 
 ```
-Active dev sandbox root: `<root>`
-The `local_*` tools (`<registered local_* names>`) default to this root when `root` is omitted — omit it.
+Active dev sandbox:
+The `local_*` tools (`<registered local_* names>`) default to the active sandbox root when `root` is omitted — omit it, and pass `root`/`path` as paths RELATIVE to that root (absolute paths are refused).
 If one is not in this request's `tools` array, call `search_tools` to load its schema for the next round — never emit a call for an undeclared tool.
 ```
 

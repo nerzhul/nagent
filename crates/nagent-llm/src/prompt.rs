@@ -61,7 +61,7 @@ pub const USER_REPLY_LANGUAGE_MARKER: &str = "The user's preferred reply languag
 /// outgoing `forward_body` only — the client never sends it and the
 /// session history is persisted from the client's own messages, so
 /// the hint never lands in the stored history.
-pub const SANDBOX_ACTIVE_MARKER: &str = "Active dev sandbox root:";
+pub const SANDBOX_ACTIVE_MARKER: &str = "Active dev sandbox:";
 
 /// Read-only `local_*` tools pinned into every round's `tools=[]`
 /// while a dev sandbox is attached to the request. Pinning keeps the
@@ -469,11 +469,13 @@ pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
-/// Build the ephemeral dev-sandbox system block: names the server-resolved sandbox root and tells the
-/// LLM the `local_*` tools default to it when `root` is omitted. The
-/// root comes from the server-side resolve, never from the client, so
-/// the hint cannot be forged into pointing elsewhere — enforcement is
-/// entirely the resolved `sandbox_id`.
+/// Build the ephemeral dev-sandbox system block: tells the LLM a
+/// sandbox is active and the `local_*` tools default to its root
+/// when `root` is omitted. The root itself is never named — absolute
+/// server-side paths must not reach the model (UI hygiene, and tool
+/// arguments are relative), so the hint cannot be forged into
+/// pointing elsewhere — enforcement is entirely the resolved
+/// `sandbox_id`.
 ///
 /// `registered_names` is the live agent registry's name list: only
 /// `local_*` tools actually registered in this build are enumerated.
@@ -484,7 +486,7 @@ pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
 /// round's `tools=[]` while a sandbox is active; the remaining
 /// `local_*` tools are loaded via `search_tools` when needed, which the
 /// hint says explicitly.
-pub fn build_sandbox_hint(root: &std::path::Path, registered_names: &[String]) -> String {
+pub fn build_sandbox_hint(registered_names: &[String]) -> String {
     let mut locals: Vec<&str> = registered_names
         .iter()
         .map(|s| s.as_str())
@@ -504,11 +506,12 @@ pub fn build_sandbox_hint(root: &std::path::Path, registered_names: &[String]) -
         )
     };
     format!(
-        "{SANDBOX_ACTIVE_MARKER} `{}`\n\
-         The `local_*` tools{list} default to this root when `root` is omitted — omit it.\n\
+        "{SANDBOX_ACTIVE_MARKER}\n\
+         The `local_*` tools{list} default to the active sandbox root when `root` is omitted — \
+         omit it, and pass `root`/`path` as paths RELATIVE to that root (absolute paths are \
+         refused).\n\
          If one is not in this request's `tools` array, call `search_tools` to load its \
-         schema for the next round — never emit a call for an undeclared tool.",
-        root.display()
+         schema for the next round — never emit a call for an undeclared tool."
     )
 }
 
@@ -1115,16 +1118,14 @@ mod tests {
 
     #[test]
     fn sandbox_hint_names_only_registered_local_tools() {
-        let root = std::path::Path::new("/home/u/sandbox");
         let registered = vec![
             "get_weather".to_string(),
             "local_grep".to_string(),
             "local_read_file".to_string(),
             "local_exec".to_string(),
         ];
-        let hint = build_sandbox_hint(root, &registered);
+        let hint = build_sandbox_hint(&registered);
         assert!(hint.starts_with(SANDBOX_ACTIVE_MARKER));
-        assert!(hint.contains("`/home/u/sandbox`"));
         assert!(hint.contains("`local_grep`"));
         assert!(hint.contains("`local_read_file`"));
         assert!(hint.contains("`local_exec`"));
@@ -1132,15 +1133,13 @@ mod tests {
         assert!(!hint.contains("local_write_file"));
         assert!(hint.contains("`search_tools`"));
         assert!(hint.contains("never emit a call for an undeclared tool"));
+        assert!(hint.contains("RELATIVE"), "got {hint}");
     }
 
     #[test]
     fn sandbox_hint_without_local_tools_omits_the_list() {
-        let hint = build_sandbox_hint(
-            std::path::Path::new("/tmp/sb"),
-            &["get_weather".to_string()],
-        );
-        assert!(hint.contains("The `local_*` tools default to this root"));
+        let hint = build_sandbox_hint(&["get_weather".to_string()]);
+        assert!(hint.contains("The `local_*` tools default to the active sandbox root"));
         assert!(!hint.contains("local_grep"));
     }
 

@@ -177,7 +177,9 @@ async fn create_sandbox(h: &Harness, name: &str) -> (Uuid, PathBuf) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "create sandbox: {body}");
     let id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-    let root = PathBuf::from(body["root"].as_str().expect("root in response"));
+    let root = h
+        .base_dir
+        .join(body["root"].as_str().expect("root in response"));
     (id, root)
 }
 

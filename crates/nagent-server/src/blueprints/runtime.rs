@@ -787,7 +787,7 @@ impl Runtime for ServerRuntime {
                 .into_iter()
                 .map(|a| a.name().to_string())
                 .collect();
-            let hint = crate::llm::prompt::build_sandbox_hint(root, &registered_names);
+            let hint = crate::llm::prompt::build_sandbox_hint(&registered_names);
             crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
             // compact detected project
             // maps of the sandbox's clones, so the LLM picks the right
@@ -805,7 +805,7 @@ impl Runtime for ServerRuntime {
                 .map(|(m, _)| m)
                 .collect::<Vec<_>>();
                 if !maps.is_empty() {
-                    let hint = crate::llm::prompt::build_project_maps_hint(root, &maps);
+                    let hint = crate::llm::prompt::build_project_maps_hint(&maps);
                     crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
                 }
             }

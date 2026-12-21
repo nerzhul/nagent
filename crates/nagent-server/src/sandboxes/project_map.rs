@@ -403,6 +403,17 @@ async fn detect_and_store(
 }
 
 /// Serve the map of one project root as JSON with a `cached` flag.
+/// Replace the serialized absolute `root` with its path relative to
+/// `base_dir`: API responses must never carry the server-side
+/// absolute layout (same hygiene rule as the sandbox `root` field).
+fn relativize_serialized_root(v: &mut serde_json::Value, map: &ProjectMap, base_dir: &Path) {
+    let rel = Path::new(&map.root)
+        .strip_prefix(base_dir)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    v["root"] = serde_json::json!(rel);
+}
+
 pub async fn get_or_compute(
     sb: &super::SandboxesState,
     user_id: uuid::Uuid,
@@ -412,6 +423,7 @@ pub async fn get_or_compute(
     let (map, cached) = compute_or_cached(sb, user_id, project_root, repo).await?;
     let mut v = serde_json::to_value(&map).map_err(|e| e.to_string())?;
     v["cached"] = serde_json::json!(cached);
+    relativize_serialized_root(&mut v, &map, &sb.base_dir);
     Ok((v, cached))
 }
 
@@ -434,6 +446,7 @@ pub async fn maps_for_root(
             if let Some(repo) = &map.repo {
                 v["repo"] = serde_json::json!(repo);
             }
+            relativize_serialized_root(&mut v, &map, &sb.base_dir);
             v
         })
         .collect()

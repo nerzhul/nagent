@@ -425,7 +425,10 @@ async fn clone_git_failure_is_502_scrubbed_and_leaves_no_dir() {
         "AGENTS.md §6: token leaked in {body}"
     );
     // No leftover clone directory under <root>/git/.
-    let git_dir = PathBuf::from(sb["root"].as_str().expect("root in response")).join("git");
+    let git_dir = h
+        .base_dir
+        .join(sb["root"].as_str().expect("root in response"))
+        .join("git");
     let leftover = git_dir.join("hello");
     assert!(!leftover.exists(), "partial clone must be cleaned up");
     // The probe used the vault token, the API allowlist was respected.
@@ -472,7 +475,10 @@ async fn list_and_delete_repos_shape_and_foreign_sandbox_404() {
     // listed with its branch, and deletable. The on-disk root is the
     // `root` field of the sandbox response (the directory name is a
     // separate uuid from the row id).
-    let git_dir = PathBuf::from(sb["root"].as_str().expect("root in response")).join("git");
+    let git_dir = h
+        .base_dir
+        .join(sb["root"].as_str().expect("root in response"))
+        .join("git");
     let repo = git_dir.join("hello");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
     std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
@@ -615,7 +621,9 @@ async fn clone_list_delete_happy_path_against_real_github() {
     let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(parsed["ok"], true);
     let dest = parsed["dest"].as_str().unwrap().to_string();
-    let clone_dir = PathBuf::from(sb["root"].as_str().expect("root in response"))
+    let clone_dir = h
+        .base_dir
+        .join(sb["root"].as_str().expect("root in response"))
         .join("git")
         .join(&dest);
     assert!(clone_dir.join(".git").is_dir(), "clone landed on disk");

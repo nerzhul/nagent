@@ -175,7 +175,7 @@ pub(super) async fn resolve_sandbox(
                             .collect()
                     })
                     .unwrap_or_default();
-                let hint = build_sandbox_hint(&root, &registered_names);
+                let hint = build_sandbox_hint(&registered_names);
                 // when the session
                 // has a chat worktree, announce it in the same
                 // ephemeral hint (never persisted — same rules as

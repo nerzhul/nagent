@@ -95,10 +95,18 @@ fn count_worktree_dirs(root: &std::path::Path, sub: &str) -> u64 {
 }
 
 fn to_json(state: &SandboxesState, row: &nagent_db::sandboxes::SandboxRow) -> Value {
+    // UI hygiene: never emit the absolute root — it would leak the
+    // server-side base_dir layout into API responses and devtools.
+    // The relative form (`<user_id>/<sandbox_id>`) still identifies
+    // the directory for API consumers.
+    let root = std::path::Path::new(&row.root)
+        .strip_prefix(&state.base_dir)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     json!({
         "id": row.id,
         "name": row.name,
-        "root": row.root,
+        "root": root,
         "size_bytes": sandbox_size(state, &row.root),
         "chat_worktrees": count_worktree_dirs(std::path::Path::new(&row.root), worktree::CHAT_WORKTREES_DIR_NAME),
         "run_worktrees": count_worktree_dirs(std::path::Path::new(&row.root), worktree::RUNS_DIR_NAME),

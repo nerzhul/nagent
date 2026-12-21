@@ -291,7 +291,7 @@ async fn create_sandbox(h: &Harness, name: &str) -> (Uuid, std::path::PathBuf) {
     assert_eq!(resp.status(), StatusCode::CREATED);
     let body: Value = resp.json().await.expect("json body");
     let id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-    let root = std::path::PathBuf::from(body["root"].as_str().expect("root"));
+    let root = h.base_dir.join(body["root"].as_str().expect("root"));
     (id, root)
 }
 
@@ -436,7 +436,11 @@ async fn session_binding_attaches_the_sandbox_without_a_body_pin() {
     let root_str = root.to_string_lossy().into_owned();
     let blocks = system_blocks(&h);
     assert!(
-        blocks.iter().any(|b| b.contains(&root_str)),
+        blocks.iter().any(|b| b.contains("Active dev sandbox:")),
         "the session binding must attach the sandbox hint without a body pin; blocks: {blocks:?}"
+    );
+    assert!(
+        !blocks.iter().any(|b| b.contains(&root_str)),
+        "the sandbox hint must not leak the absolute root; blocks: {blocks:?}"
     );
 }

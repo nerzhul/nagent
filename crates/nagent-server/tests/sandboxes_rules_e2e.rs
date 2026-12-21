@@ -179,7 +179,7 @@ async fn create_sandbox_with_rules(h: &Harness) -> (Uuid, PathBuf) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-    let root = PathBuf::from(body["root"].as_str().expect("root"));
+    let root = h.base_dir.join(body["root"].as_str().expect("root"));
     let repo = root.join("git").join("fixture");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init"]);
@@ -277,7 +277,7 @@ async fn rules_block_skips_clones_without_agents_md() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    let root = PathBuf::from(body["root"].as_str().expect("root"));
+    let root = h.base_dir.join(body["root"].as_str().expect("root"));
     let repo = root.join("git").join("plain");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init"]);

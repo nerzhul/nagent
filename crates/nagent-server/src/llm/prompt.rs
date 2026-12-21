@@ -47,21 +47,21 @@ pub fn build_integrations_block(
 /// the LLM picks the right `cwd` without an extra call. The block is
 /// fenced as repo-derived data; suggested commands are hints only —
 /// the `local_exec` allowlist still gates execution, and entries
-/// flagged `not_allowed` say so explicitly. Never persisted.
-pub fn build_project_maps_hint(
-    root: &std::path::Path,
-    maps: &[crate::sandboxes::project_map::ProjectMap],
-) -> String {
+/// flagged `not_allowed` say so explicitly. Never persisted. The
+/// sandbox root is never named (absolute server-side paths must not
+/// reach the model); each clone is located relatively, under
+/// `git/<repo>`.
+pub fn build_project_maps_hint(maps: &[crate::sandboxes::project_map::ProjectMap]) -> String {
     let views: Vec<Value> = maps
         .iter()
         .map(crate::sandboxes::project_map::compact_view)
         .collect();
     let body = serde_json::to_string_pretty(&views).unwrap_or_else(|_| "[]".to_string());
     format!(
-        "Detected project maps under `{}` (from each clone's manifests; suggestions only — \
+        "Detected project maps for the sandbox's clones — each clone lives under `git/<repo>` \
+         relative to the sandbox root (from each clone's manifests; suggestions only — \
          the `local_exec` allowlist still gates execution, entries with `\"not_allowed\": true` \
-         are not runnable):\n<repo_project_maps>\n{body}\n</repo_project_maps>",
-        root.display()
+         are not runnable):\n<repo_project_maps>\n{body}\n</repo_project_maps>"
     )
 }
 

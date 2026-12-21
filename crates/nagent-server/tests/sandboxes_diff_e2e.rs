@@ -256,7 +256,9 @@ async fn create_sandbox(h: &Harness, name: &str) -> (Uuid, PathBuf) {
     assert_eq!(status, StatusCode::CREATED, "create sandbox: {body}");
     let sb: serde_json::Value = serde_json::from_str(&body).expect("sandbox json");
     let id = Uuid::parse_str(sb["id"].as_str().unwrap()).unwrap();
-    let root = PathBuf::from(sb["root"].as_str().expect("root in response"));
+    let root = h
+        .base_dir
+        .join(sb["root"].as_str().expect("root in response"));
     (id, root)
 }
 
