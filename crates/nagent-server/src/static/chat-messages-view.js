@@ -18,7 +18,6 @@ import {
   describeTool,
   parseWeatherPayload,
   buildWeatherCard,
-  buildEditCard,
 } from "/static/chat/tools.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
 import { toolIcon, toolIconSvg, detectWeatherMode, formatToolDuration } from "/static/chat/text.js";
@@ -165,20 +164,6 @@ function storyPreviews(m) {
   return out;
 }
 
-function editWidgets(m) {
-  const out = [];
-  for (const e of toolEntries(m)) {
-    if (e.name === "local_edit_file" && e.state === "approved") {
-      try {
-        const parsed = JSON.parse(e.result);
-        const data = parsed && parsed.data;
-        if (data && typeof data === "object") out.push({ args: e.args, data });
-      } catch (_e) {}
-    }
-  }
-  return out;
-}
-
 const TodoCard = {
   props: { data: { type: Object, required: true } },
   template: `
@@ -214,18 +199,6 @@ const StoryPreviewCard = {
     renderStoryPreviewCard(this.$el, this.data);
   },
   template: `<div class="story-preview-host"></div>`,
-};
-
-const EditCard = {
-  props: {
-    args: { type: Object, default: () => ({}) },
-    data: { type: Object, required: true },
-  },
-  mounted() {
-    const card = buildEditCard(this.args, this.data);
-    if (card) this.$el.appendChild(card);
-  },
-  template: `<div class="chat-edit-card-host"></div>`,
 };
 
 function onHostClick(e) {
@@ -267,7 +240,6 @@ const MessagesView = {
     WeatherCard,
     TodoCard,
     StoryPreviewCard,
-    EditCard,
   },
   setup() {
     const viewMessages = computed(() => store.chat.messages.filter((m) => {
@@ -362,7 +334,6 @@ const MessagesView = {
       weatherWidgets,
       todoWidgets,
       storyPreviews,
-      editWidgets,
       isLastUser,
       lastAssistantId,
       pauseTitle,
@@ -431,7 +402,6 @@ const MessagesView = {
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
           <TodoCard v-for="(w, i) in todoWidgets(m)" :key="'todo' + i" :data="w.data" />
           <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />
-          <EditCard v-for="(w, i) in editWidgets(m)" :key="'e' + i" :args="w.args" :data="w.data" />
         </template>
         <MessageActions v-if="m.role !== 'notice'" :role="m.role" :message-id="m.id"
                         :can-regenerate="m.id === lastAssistantId && !streaming"

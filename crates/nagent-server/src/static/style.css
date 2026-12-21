@@ -2267,7 +2267,8 @@ select, input[type="checkbox"] {
   opacity: 0.8;
 }
 
-.chat-edit-card {
+.chat-edit-card,
+.chat-exec-card {
   align-self: flex-start;
   margin: 0.15rem 0 0.6rem 1.5rem;
   padding: 0.55rem 0.7rem;
@@ -2307,7 +2308,8 @@ select, input[type="checkbox"] {
   min-width: 0;
 }
 
-.chat-edit-card__meta {
+.chat-edit-card__meta,
+.chat-exec-card__meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
@@ -2342,6 +2344,57 @@ select, input[type="checkbox"] {
 
 .chat-edit-card__line--more {
   color: var(--fg-mute);
+}
+
+.chat-exec-card__command {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-exec-card__cwd {
+  color: var(--fg-mute);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chat-exec-card__output {
+  margin: 0.15rem 0 0;
+  padding: 0.4rem 0.5rem;
+  background: var(--code-bg);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16rem;
+}
+
+.chat-exec-card__output--stderr {
+  border-left: 2px solid var(--error);
+}
+
+.chat-exec-card__more,
+.chat-exec-card__empty {
+  color: var(--fg-mute);
+  font-size: 0.78rem;
+}
+
+.chat-tool-card__body .chat-edit-card,
+.chat-tool-card__body .chat-exec-card,
+.chat-tool-body .chat-edit-card,
+.chat-tool-body .chat-exec-card {
+  align-self: stretch;
+  margin: 0.4rem 0 0;
+  max-width: 100%;
 }
 
 #chat-filter-bar[hidden] {

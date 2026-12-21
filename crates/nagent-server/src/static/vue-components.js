@@ -11,6 +11,7 @@ import {
 import { safeHostOf } from "/static/chat/text.js";
 import { settledReasoningLabel } from "/static/chat/reasoning.js";
 import { ensureKatex } from "/static/vendor-lazy.js";
+import { parseToolRich, buildEditCard, buildExecCard } from "/static/chat/tool-cards.js";
 
 const RETRYABLE_TOOL_STATES = new Set([
   "approved",
@@ -201,16 +202,61 @@ export const ReasoningDetails = {
     </details>`,
 };
 
+const ToolRichResult = {
+  props: {
+    name: { type: String, default: "" },
+    args: { type: Object, default: () => ({}) },
+    result: { type: String, default: "" },
+  },
+  computed: {
+    rich() {
+      return parseToolRich(this.name, this.result);
+    },
+  },
+  watch: {
+    rich: {
+      immediate: true,
+      handler() {
+        this.$nextTick(() => this.rebuild());
+      },
+    },
+    args() {
+      this.$nextTick(() => this.rebuild());
+    },
+  },
+  methods: {
+    rebuild() {
+      const host = this.$el;
+      if (!host) return;
+      host.textContent = "";
+      const rich = this.rich;
+      if (!rich) return;
+      const card = rich.kind === "edit"
+        ? buildEditCard(this.args, rich.data)
+        : buildExecCard(rich.data);
+      if (card) host.appendChild(card);
+    },
+  },
+  template: `<div class="chat-tool-rich" v-show="!!rich"></div>`,
+};
+
 export const ToolEntry = {
   props: {
     entry: { type: Object, required: true },
   },
+  components: { ToolRichResult },
   computed: {
     argsJson() {
       return JSON.stringify(this.entry.args ?? {}, null, 2);
     },
     canRetry() {
       return RETRYABLE_TOOL_STATES.has(this.entry.state);
+    },
+    resultText() {
+      return String(this.entry.result ?? "");
+    },
+    richResult() {
+      return parseToolRich(this.entry.name, this.resultText);
     },
   },
   methods: {
@@ -231,7 +277,8 @@ export const ToolEntry = {
       </summary>
       <div class="chat-tool-body">
         <details class="chat-tool-args"><summary>Arguments</summary><pre>{{ argsJson }}</pre></details>
-        <pre class="chat-tool-result">{{ entry.result }}</pre>
+        <ToolRichResult :name="entry.name" :args="entry.args" :result="resultText" />
+        <pre class="chat-tool-result" v-if="!richResult">{{ entry.result }}</pre>
         <button v-if="canRetry" type="button" class="chat-tool-retry" data-tool-retry
                 aria-label="Retry this tool call" title="Retry this tool call"
                 @click.stop="retry">↻ Retry</button>
@@ -274,6 +321,7 @@ export const ToolCard = {
   props: {
     card: { type: Object, required: true },
   },
+  components: { ToolRichResult },
   data() {
     return { expanded: false };
   },
@@ -302,6 +350,9 @@ export const ToolCard = {
     },
     resultText() {
       return String(this.card.result ?? "");
+    },
+    richResult() {
+      return parseToolRich(this.card.name, this.resultText);
     },
     resultClipped() {
       const t = this.resultText;
@@ -348,9 +399,10 @@ export const ToolCard = {
           <summary>Arguments</summary>
           <pre>{{ argsJson }}</pre>
         </details>
-        <pre class="chat-tool-card__result">{{ resultPreview }}</pre>
+        <ToolRichResult :name="card.name" :args="card.args" :result="resultText" />
+        <pre class="chat-tool-card__result" v-if="!richResult">{{ resultPreview }}</pre>
         <button type="button" class="chat-tool-card__more"
-                v-if="resultClipped && !expanded"
+                v-if="resultClipped && !expanded && !richResult"
                 @click.stop="expanded = true">Show more</button>
       </div>
     </div>`,

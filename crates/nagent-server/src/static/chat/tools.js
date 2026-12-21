@@ -22,6 +22,7 @@ import { renderStoryPreviewCard } from "/static/chat/slash.js";
 import { mountToolCard } from "/static/vue-components.js";
 import { appendTurnChild, ensureTurnBlocks } from "/static/chat/turn-blocks.js";
 import { renderSpecGateCard } from "/static/chat/specs.js";
+import { stripWorktreePrefix } from "/static/chat/tool-cards.js";
 
 const setStreamState = (...a) => chatRuntime.deps.setStreamState(...a);
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
@@ -299,11 +300,6 @@ export function setApprovalCardState(toolCallId, kind, toolName, reason = null) 
       result.textContent = "✕ Action denied";
     }
   }
-}
-
-function stripWorktreePrefix(path) {
-  const m = String(path).match(/^worktrees\/[^/]+\/(.+)$/);
-  return m ? m[1] : String(path);
 }
 
 export function describeTool(name, args, resultSummary) {
@@ -671,18 +667,6 @@ export function resolveToolBubble(
         }
       } catch (e) {
         console.warn("story preview render failed:", e);
-      }
-    }
-
-    if (ok && name === "local_edit_file") {
-      try {
-        const parsed = JSON.parse(String(content ?? ""));
-        const data = parsed && parsed.data;
-        if (data && typeof data === "object") {
-          renderEditCard(entry, args, data);
-        }
-      } catch (e) {
-        console.warn("edit card render failed:", e);
       }
     }
 
@@ -1113,111 +1097,4 @@ export function parseWeatherPayload(content) {
     : parsed;
   if (!inner.location || typeof inner.location !== "object") return null;
   return inner;
-}
-
-const EDIT_DIFF_LINE_CAP = 160;
-const EDIT_DIFF_SIDE_LINE_CAP = 6;
-
-function appendEditDiffLines(pre, text, modifier, prefix) {
-  if (!text) return;
-  const lines = text.split("\n");
-  const shown = lines.slice(0, EDIT_DIFF_SIDE_LINE_CAP);
-  for (const line of shown) {
-    const span = document.createElement("span");
-    span.className = `chat-edit-card__line chat-edit-card__line--${modifier}`;
-    const clipped = line.length > EDIT_DIFF_LINE_CAP
-      ? `${line.slice(0, EDIT_DIFF_LINE_CAP)}…`
-      : line;
-    span.textContent = `${prefix}${clipped}`;
-    pre.appendChild(span);
-  }
-  if (lines.length > shown.length) {
-    const more = document.createElement("span");
-    more.className = "chat-edit-card__line chat-edit-card__line--more";
-    more.textContent = `… ${lines.length - shown.length} more line(s)`;
-    pre.appendChild(more);
-  }
-}
-
-export function buildEditCard(args, data) {
-  const rawPath = safeStr(data?.path) || safeStr(args?.path);
-  if (!rawPath) return null;
-  const path = stripWorktreePrefix(rawPath);
-  const card = document.createElement("div");
-  card.className = "chat-edit-card";
-
-  const head = document.createElement("div");
-  head.className = "chat-edit-card__head";
-  const slash = path.lastIndexOf("/");
-  const fileEl = document.createElement("span");
-  fileEl.className = "chat-edit-card__file";
-  fileEl.textContent = slash >= 0 ? path.slice(slash + 1) : path;
-  fileEl.title = rawPath;
-  head.appendChild(fileEl);
-  if (slash > 0) {
-    const dirEl = document.createElement("span");
-    dirEl.className = "chat-edit-card__dir";
-    dirEl.textContent = path.slice(0, slash);
-    head.appendChild(dirEl);
-  }
-  card.appendChild(head);
-
-  const meta = document.createElement("div");
-  meta.className = "chat-edit-card__meta";
-  const replacements = safeNum(data?.replacements, 0);
-  const countEl = document.createElement("span");
-  countEl.textContent = replacements === 1
-    ? "1 replacement"
-    : `${replacements} replacements`;
-  meta.appendChild(countEl);
-  if (data?.replace_all === true || args?.replace_all === true) {
-    const allEl = document.createElement("span");
-    allEl.textContent = "all occurrences";
-    meta.appendChild(allEl);
-  }
-  const before = safeNum(data?.size_before, -1);
-  const after = safeNum(data?.size_after, -1);
-  if (before >= 0 && after >= 0) {
-    const sizeEl = document.createElement("span");
-    sizeEl.textContent = `${before} B → ${after} B`;
-    meta.appendChild(sizeEl);
-    const delta = after - before;
-    if (delta !== 0) {
-      const deltaEl = document.createElement("span");
-      deltaEl.className = delta > 0 ? "diff-add" : "diff-del";
-      deltaEl.textContent = `${delta > 0 ? "+" : ""}${delta} B`;
-      meta.appendChild(deltaEl);
-    }
-  }
-  card.appendChild(meta);
-
-  const oldText = safeStr(args?.old_string);
-  const newText = safeStr(args?.new_string);
-  if (oldText || newText) {
-    const diff = document.createElement("pre");
-    diff.className = "chat-edit-card__diff";
-    appendEditDiffLines(diff, oldText, "del", "-");
-    appendEditDiffLines(diff, newText, "add", "+");
-    card.appendChild(diff);
-  }
-  return card;
-}
-
-export function renderEditCard(entry, args, data) {
-  if (!entry || !messagesEl().contains(entry)) return null;
-  const assistantEl = findAssistantBubble(entry);
-  if (!assistantEl) return null;
-  if (entry._editCardEl && entry._editCardEl.isConnected) {
-    entry._editCardEl.remove();
-  }
-  const card = buildEditCard(args, data);
-  if (!card) return null;
-  if (entry.parentElement?.classList?.contains("turn-blocks")) {
-    entry.parentElement.insertBefore(card, entry.nextSibling);
-  } else {
-    appendTurnChild(assistantEl, card);
-  }
-  entry._editCardEl = card;
-  scrollMessagesToBottom();
-  return card;
 }

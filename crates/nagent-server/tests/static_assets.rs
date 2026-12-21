@@ -262,6 +262,7 @@ async fn chat_module_cores_are_served_with_js_mime() {
         "/static/chat/render.js",
         "/static/chat/stream.js",
         "/static/chat/tools.js",
+        "/static/chat/tool-cards.js",
         "/static/chat/sessions.js",
         "/static/chat/location.js",
     ] {
@@ -3698,25 +3699,44 @@ async fn css_diff_drawer_scrolls_without_shrinking_files() {
     );
 }
 
-// Regression guard for the local_edit_file rich view: the tool result
-// used to render as raw JSON only. The card builder, the live resolve
-// hook, the rehydrated widget list and the CSS classes must all stay
-// wired or the human-readable edit summary silently disappears.
+// Regression guard for the local_edit_file rich view (user report: the
+// card rendered twice — an imperative sibling insert in
+// resolveToolBubble plus a rehydrated widget in chat-messages-view.js —
+// and outside the tool bubble). The rich content now lives INSIDE the
+// Vue ToolCard/ToolEntry body after Arguments, rendered by
+// ToolRichResult from chat/tool-cards.js; the old sibling-insert and
+// widget paths must stay removed or the duplicate comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_js_renders_edit_card_for_local_edit_file() {
     let base = serve_once().await;
-    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
+    let cards = reqwest::get(format!("{base}/static/chat/tool-cards.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
     assert!(
-        tools.contains("function buildEditCard(")
-            && tools.contains("renderEditCard(entry, args, data)")
-            && tools.contains("function stripWorktreePrefix("),
-        "chat/tools.js must keep the local_edit_file card builder, its resolveToolBubble hook and the worktree-prefix strip — without them the edit renders as raw JSON again"
+        cards.contains("function buildEditCard(")
+            && cards.contains("function parseToolRich(")
+            && cards.contains("function stripWorktreePrefix("),
+        "chat/tool-cards.js must keep the edit card builder, the shared parseToolRich parser and the worktree-prefix strip — without them the edit renders as raw JSON again"
     );
+    let components = reqwest::get(format!("{base}/static/vue-components.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        components.contains("ToolRichResult") && components.contains("buildEditCard"),
+        "vue-components.js must keep the ToolRichResult wiring (ToolCard + ToolEntry) so the edit summary renders inside the tool bubble, live and after reload"
+    );
+    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
     let view = reqwest::get(format!("{base}/static/chat-messages-view.js"))
         .await
         .unwrap()
@@ -3724,8 +3744,8 @@ async fn chat_js_renders_edit_card_for_local_edit_file() {
         .await
         .unwrap();
     assert!(
-        view.contains("function editWidgets(") && view.contains("buildEditCard"),
-        "chat-messages-view.js must keep the editWidgets rehydration path so the edit card survives a reload"
+        !tools.contains("renderEditCard(") && !view.contains("function editWidgets("),
+        "the imperative renderEditCard sibling-insert and the editWidgets rehydrated widget must stay removed — both rendered the card outside the bubble and together produced the duplicate the user reported"
     );
     let css = reqwest::get(format!("{base}/static/style.css"))
         .await
@@ -3736,8 +3756,65 @@ async fn chat_js_renders_edit_card_for_local_edit_file() {
     assert!(
         css.contains(".chat-edit-card")
             && css.contains("chat-edit-card__diff")
-            && css.contains("chat-edit-card__line--del")
-            && css.contains("chat-edit-card__line--add"),
-        "style.css is missing the .chat-edit-card rules — the edit summary card would render unstyled"
+            && css.contains("chat-tool-card__body .chat-edit-card"),
+        "style.css is missing the .chat-edit-card rules or the in-bubble override — the edit summary would render unstyled or as a separate widget"
+    );
+}
+
+// Regression guard for the local_exec rich view, same in-bubble
+// architecture as the edit card. The card must display the
+// server-redacted `data.command` — never the raw `args.argv`, which
+// can carry credentials (AGENTS.md §6 credential redaction).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_js_renders_exec_card_for_local_exec() {
+    let base = serve_once().await;
+    let cards = reqwest::get(format!("{base}/static/chat/tool-cards.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        cards.contains("function buildExecCard(") && cards.contains("safeStr(data.command)"),
+        "chat/tool-cards.js must keep the exec card builder reading the redacted data.command — reading raw args.argv instead would re-display credentials the server redacted"
+    );
+    let components = reqwest::get(format!("{base}/static/vue-components.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        components.contains("ToolRichResult") && components.contains("buildExecCard"),
+        "vue-components.js must keep the ToolRichResult wiring for local_exec so the exec summary renders inside the tool bubble, live and after reload"
+    );
+    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let view = reqwest::get(format!("{base}/static/chat-messages-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !tools.contains("renderExecCard(") && !view.contains("function execWidgets("),
+        "the imperative renderExecCard sibling-insert and the execWidgets rehydrated widget must stay removed — they rendered the card outside the bubble and duplicated it"
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains(".chat-exec-card")
+            && css.contains("chat-exec-card__command")
+            && css.contains("chat-exec-card__output")
+            && css.contains("chat-tool-card__body .chat-exec-card"),
+        "style.css is missing the .chat-exec-card rules or the in-bubble override — the exec summary would render unstyled or as a separate widget"
     );
 }
