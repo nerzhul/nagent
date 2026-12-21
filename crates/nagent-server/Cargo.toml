@@ -118,7 +118,7 @@ all-agents = [
 test-util = []
 
 [build-dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dependencies]
 nagent-support     = { path = "../nagent-support" }
@@ -179,7 +179,7 @@ rand = { version = "0.8", default-features = false, features = ["std", "getrando
 # written through axum's `Set-Cookie` header, so the `cookie` crate is gone.
 hex = "0.4"
 base64 = "0.23"
-sha2 = "0.10"
+sha2 = "0.11"
 tower = { version = "0.5", features = ["util"] }
 # AES-256-GCM vault; zeroize + secrecy keep plaintext out of Debug/logs.
 aes-gcm = "0.10"
