@@ -3638,3 +3638,106 @@ async fn chat_send_button_cancels_native_form_submit() {
         "chat-composer-view.js must not import the shared wired.js guard — gating the submit listener on the set keyed by #chat-form lets chat.js (evaluated first) mark the form and starve the listener again"
     );
 }
+
+// Regression guard for the diff drawer report: with the default
+// `flex-shrink: 1`, the children of the `.sandbox-diff-drawer-body`
+// flex column are compressed to fit the drawer height instead of
+// overflowing, which clipped the file-head titles; the header stats
+// also rendered as plain text without the diff-add/diff-del colors.
+// Both fixes must stay: `flex-shrink: 0` on the drawer body children
+// so the whole body scrolls, and `buildDiffCounts` for the stats.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn css_diff_drawer_scrolls_without_shrinking_files() {
+    let base = serve_once().await;
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let mut drawer_rule_has_flex_shrink_zero = false;
+    let mut depth = 0;
+    let mut rule = String::new();
+    for ch in css.chars() {
+        if ch == '{' {
+            depth += 1;
+            rule.push(ch);
+            continue;
+        }
+        if ch == '}' {
+            rule.push(ch);
+            depth -= 1;
+            if depth == 0 {
+                if rule.contains("sandbox-diff-drawer-body > *") && rule.contains("flex-shrink: 0")
+                {
+                    drawer_rule_has_flex_shrink_zero = true;
+                    break;
+                }
+                rule.clear();
+            }
+            continue;
+        }
+        rule.push(ch);
+    }
+    assert!(
+        drawer_rule_has_flex_shrink_zero,
+        "style.css is missing `flex-shrink: 0` on the `.sandbox-diff-drawer-body > *` rule. Without it the flex algorithm compresses the diff file blocks to fit the drawer height and clips the file-head titles instead of letting the drawer body scroll."
+    );
+
+    let js = reqwest::get(format!("{base}/static/sandboxes-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("function buildDiffCounts(")
+            && js.contains("buildDiffCounts(s.added, s.deleted)"),
+        "sandboxes-view.js must build the diff header stats through buildDiffCounts so the +added/-deleted counts carry the diff-add/diff-del colors like the per-file counters"
+    );
+}
+
+// Regression guard for the local_edit_file rich view: the tool result
+// used to render as raw JSON only. The card builder, the live resolve
+// hook, the rehydrated widget list and the CSS classes must all stay
+// wired or the human-readable edit summary silently disappears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_js_renders_edit_card_for_local_edit_file() {
+    let base = serve_once().await;
+    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        tools.contains("function buildEditCard(")
+            && tools.contains("renderEditCard(entry, args, data)")
+            && tools.contains("function stripWorktreePrefix("),
+        "chat/tools.js must keep the local_edit_file card builder, its resolveToolBubble hook and the worktree-prefix strip — without them the edit renders as raw JSON again"
+    );
+    let view = reqwest::get(format!("{base}/static/chat-messages-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        view.contains("function editWidgets(") && view.contains("buildEditCard"),
+        "chat-messages-view.js must keep the editWidgets rehydration path so the edit card survives a reload"
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains(".chat-edit-card")
+            && css.contains("chat-edit-card__diff")
+            && css.contains("chat-edit-card__line--del")
+            && css.contains("chat-edit-card__line--add"),
+        "style.css is missing the .chat-edit-card rules — the edit summary card would render unstyled"
+    );
+}

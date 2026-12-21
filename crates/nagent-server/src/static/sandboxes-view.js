@@ -601,17 +601,21 @@ function diffLineClass(prefix) {
   return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
 }
 
+function buildDiffCounts(added, deleted) {
+  const addSpan = document.createElement("span");
+  addSpan.className = added > 0 ? "diff-add" : "diff-count-zero";
+  addSpan.textContent = `+${added}`;
+  const delSpan = document.createElement("span");
+  delSpan.className = deleted > 0 ? "diff-del" : "diff-count-zero";
+  delSpan.textContent = ` -${deleted}`;
+  return [addSpan, delSpan];
+}
+
 function buildDiffMeta(f) {
   const meta = document.createElement("span");
   meta.className = "sandbox-diff-file-meta";
   meta.appendChild(document.createTextNode(`${f.status} `));
-  const added = document.createElement("span");
-  added.className = f.added > 0 ? "diff-add" : "diff-count-zero";
-  added.textContent = `+${f.added}`;
-  const deleted = document.createElement("span");
-  deleted.className = f.deleted > 0 ? "diff-del" : "diff-count-zero";
-  deleted.textContent = ` -${f.deleted}`;
-  meta.append(added, deleted);
+  meta.append(...buildDiffCounts(f.added, f.deleted));
   return meta;
 }
 
@@ -622,7 +626,10 @@ function renderDiffBody(host, d, download, commitUrl = null) {
   const stats = document.createElement("span");
   stats.className = "sandbox-diff-stats";
   const s = d && d.stats;
-  stats.textContent = s ? `base ${d.base || "HEAD"} — ${s.files} file(s) +${s.added} -${s.deleted}` : "";
+  if (s) {
+    stats.appendChild(document.createTextNode(`base ${d.base || "HEAD"} — ${s.files} file(s) `));
+    stats.append(...buildDiffCounts(s.added, s.deleted));
+  }
   header.appendChild(stats);
   const dlBtn = document.createElement("button");
   dlBtn.type = "button";
