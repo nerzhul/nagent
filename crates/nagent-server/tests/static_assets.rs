@@ -3150,12 +3150,13 @@ async fn documents_and_integrations_live_in_header_drawers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_bubble_hugs_the_right_edge_of_the_reading_column() {
+async fn user_bubble_right_aligned_with_offset_from_edge() {
     // `.chat-messages > *` centres every turn on the reading column.
     // The user's bubble is the one element that must not be centred: it
-    // is the only right-aligned voice, and `margin-right: auto` (the
-    // previous override) kept it dead centre because it re-balanced the
-    // centring margin.
+    // is the only right-aligned voice. `margin-right: auto` would
+    // re-balance the centring margin and leave it dead centre. A fixed
+    // `margin-right` offset keeps it right-aligned while leaving visual
+    // breathing room against the edge of the reading column.
     let base = serve_once().await;
     let css = reqwest::get(format!("{base}/static/style.css"))
         .await
@@ -3169,11 +3170,16 @@ async fn user_bubble_hugs_the_right_edge_of_the_reading_column() {
         .expect("style.css lost the `.chat-messages > .chat-user` override");
     let rule = &css[rule_at..rule_at + 300.min(css.len() - rule_at)];
     assert!(
-        rule.contains("margin-left: auto") && rule.contains("margin-right: 0"),
-        "the user bubble does not hug the right edge of the reading column. \
+        rule.contains("margin-left: auto") && rule.contains("margin-right: 5rem"),
+        "the user bubble lost its right-edge offset. \
          `margin-right: auto` re-centres it against the `margin-inline: auto` \
          every turn inherits, leaving the user's turn dead centre instead of \
          on the right."
+    );
+    assert!(
+        !rule.contains("margin-right: auto"),
+        "the user bubble must not use `margin-right: auto` — it re-centres \
+         the bubble instead of keeping it right-aligned."
     );
     assert!(
         rule.contains("width: fit-content"),

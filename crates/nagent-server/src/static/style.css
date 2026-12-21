@@ -2400,7 +2400,7 @@ select, input[type="checkbox"] {
 
   width: fit-content;
   margin-left: auto;
-  margin-right: 0;
+  margin-right: 5rem;
 }
 
 .chat-message {
