@@ -1059,10 +1059,12 @@ pub(crate) async fn run_permission_intercept(
                 return Some((new_body, frames));
             }
             let args_str = serde_json::to_string(&pending.args).unwrap_or_else(|_| "{}".into());
+            let display_args =
+                crate::llm::tool_loop::mask_sandbox_root_for_display(&args_str, sandbox.as_ref());
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
                 &tool_call_id,
                 &pending.tool_name,
-                &args_str,
+                &display_args,
                 1, // synthetic round index; LLM never sees this
             )));
             // Build a per-call `UserContext` exactly like the
@@ -1425,10 +1427,14 @@ pub(crate) async fn run_permission_intercept(
             };
             match decision {
                 nagent_agents::ConfirmationDecision::Allow => {
+                    let display_args = crate::llm::tool_loop::mask_sandbox_root_for_display(
+                        &args_str,
+                        sandbox.as_ref(),
+                    );
                     frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
                         &tool_call_id,
                         &tool_name,
-                        &args_str,
+                        &display_args,
                         1, // synthetic round index; LLM never sees this
                     )));
                     ctx.record_invocation(&tool_name);
@@ -1489,10 +1495,14 @@ pub(crate) async fn run_permission_intercept(
                     }
                     let wait_message =
                         crate::llm::tool_loop::refusal_message_for_llm(&tool_name, &reason);
+                    let display_args = crate::llm::tool_loop::mask_sandbox_root_for_display(
+                        &args_str,
+                        sandbox.as_ref(),
+                    );
                     frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
                         &tool_call_id,
                         &tool_name,
-                        &args_str,
+                        &display_args,
                         1,
                     )));
                     frames.push(bytes::Bytes::from(

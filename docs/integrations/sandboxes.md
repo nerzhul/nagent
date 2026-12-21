@@ -143,6 +143,17 @@ is active, so every name the hint can produce is declared in the
 request — the serving layer rejects tool calls for names absent from
 `tools=[]` and returns them as plain text.
 
+Tool-call frames emitted to the browser carry a **display copy** of
+the arguments: the absolute sandbox root is rewritten to the
+`<sandbox>` marker (`mask_sandbox_root_for_display` in
+`llm/tool_loop.rs`), so server-side layout never reaches the UI or the
+client's local history (which feeds replay). The executed call keeps
+the real arguments — an approval card shows the masked copy while the
+server dispatches the original pending args. Free-form fields
+(`command`, `content`) are masked only for this known prefix;
+arbitrary absolute paths inside them remain an accepted limit, as do
+tool *result* payloads.
+
 It is injected into the outgoing request only — never persisted into
 the session history — and the client never sends a path, so the hint
 cannot be forged into pointing elsewhere. Enforcement is entirely the

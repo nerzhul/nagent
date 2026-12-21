@@ -64,6 +64,59 @@ pub(crate) struct SandboxAttachment {
     pub quota: Option<Arc<dyn SandboxQuotaSource>>,
 }
 
+/// Display copy of a tool-call arguments payload for the browser:
+/// every occurrence of the absolute sandbox root is replaced by the
+/// `<sandbox>` marker, so server-side layout never reaches the UI or
+/// the client's local history (which feeds replay). Only the
+/// displayed copy is rewritten — the executed call keeps the real
+/// arguments (the permission flow dispatches the server-side pending
+/// args, not what the browser shows). Free-form fields (`command`,
+/// `content`) are masked too when they contain the known prefix; an
+/// occurrence that is part of a longer path component (sibling
+/// `<root>2`, mid-component) is left untouched.
+pub(crate) fn mask_sandbox_root_for_display(
+    args_json: &str,
+    sandbox: Option<&SandboxAttachment>,
+) -> String {
+    let Some(sb) = sandbox else {
+        return args_json.to_string();
+    };
+    let root = sb.root.to_string_lossy();
+    let root = root.trim_end_matches('/');
+    if root.is_empty() {
+        return args_json.to_string();
+    }
+    let mut out = String::with_capacity(args_json.len());
+    let mut rest = args_json;
+    while let Some(idx) = rest.find(root) {
+        let before_ok = rest[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_path_component_char(c));
+        let after = &rest[idx + root.len()..];
+        let after_ok = after
+            .chars()
+            .next()
+            .is_none_or(|c| !is_path_component_char(c));
+        out.push_str(&rest[..idx]);
+        if before_ok && after_ok {
+            out.push_str("<sandbox>");
+        } else {
+            out.push_str(root);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Path-component continuation characters: an occurrence of the root
+/// preceded or followed by one of these belongs to a longer component
+/// and must not be rewritten.
+fn is_path_component_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~')
+}
+
 /// Maximum number of consecutive tool-loop rounds whose only tool
 /// calls are `search_tools` before the loop refuses to dispatch
 /// another search. Without this guard a model that cannot find /
@@ -1741,11 +1794,12 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 });
                 continue;
             }
+            let display_args = mask_sandbox_root_for_display(&tc.arguments, sandbox.as_ref());
             let _ = tx
                 .send(Ok(Bytes::from(sse_tool_call_event(
                     &tc.id,
                     &name,
-                    &tc.arguments,
+                    &display_args,
                     tool_round,
                 ))))
                 .await;
@@ -2921,6 +2975,63 @@ mod tests {
     use async_trait::async_trait;
     use nagent_agents::AgentRegistry;
     use nagent_agents::agents::{Agent, AgentError};
+
+    fn attachment(root: &str) -> SandboxAttachment {
+        SandboxAttachment {
+            root: std::path::PathBuf::from(root),
+            write: true,
+            exec_: true,
+            quota: None,
+        }
+    }
+
+    #[test]
+    fn display_mask_rewrites_the_sandbox_root_only() {
+        let sb = attachment("/srv/sandboxes/u/s");
+        let args = r#"{"root":"/srv/sandboxes/u/s","path":"src/main.rs"}"#;
+        assert_eq!(
+            mask_sandbox_root_for_display(args, Some(&sb)),
+            r#"{"root":"<sandbox>","path":"src/main.rs"}"#
+        );
+        // Sub-paths keep their relative tail.
+        let args = r#"{"path":"/srv/sandboxes/u/s/worktrees/abc/x.rs"}"#;
+        assert_eq!(
+            mask_sandbox_root_for_display(args, Some(&sb)),
+            r#"{"path":"<sandbox>/worktrees/abc/x.rs"}"#
+        );
+        // Free-form fields are masked too.
+        let args = r#"{"command":"cd /srv/sandboxes/u/s && cargo test"}"#;
+        assert_eq!(
+            mask_sandbox_root_for_display(args, Some(&sb)),
+            r#"{"command":"cd <sandbox> && cargo test"}"#
+        );
+        // No sandbox attached: nothing changes.
+        assert_eq!(mask_sandbox_root_for_display(args, None), args);
+    }
+
+    #[test]
+    fn display_mask_never_mangles_longer_components() {
+        let sb = attachment("/srv/sandboxes/u/s");
+        // Sibling sharing the root's name prefix.
+        let args = r#"{"path":"/srv/sandboxes/u/s2/x.rs"}"#;
+        assert_eq!(mask_sandbox_root_for_display(args, Some(&sb)), args);
+        // Mid-component occurrence.
+        let args = r#"{"path":"x/srv/sandboxes/u/s"}"#;
+        assert_eq!(mask_sandbox_root_for_display(args, Some(&sb)), args);
+        // Several occurrences in one payload.
+        let args = r#"{"a":"/srv/sandboxes/u/s","b":"/srv/sandboxes/u/s/y"}"#;
+        assert_eq!(
+            mask_sandbox_root_for_display(args, Some(&sb)),
+            r#"{"a":"<sandbox>","b":"<sandbox>/y"}"#
+        );
+        // Trailing slash on the configured root is normalized.
+        let sb_slash = attachment("/srv/sandboxes/u/s/");
+        let args = r#"{"root":"/srv/sandboxes/u/s"}"#;
+        assert_eq!(
+            mask_sandbox_root_for_display(args, Some(&sb_slash)),
+            r#"{"root":"<sandbox>"}"#
+        );
+    }
 
     #[test]
     fn split_persisted_turn_keeps_only_the_real_trace_in_reasoning() {
