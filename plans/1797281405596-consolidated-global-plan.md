@@ -34,7 +34,7 @@ multi-operator orchestration consoles.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§7-9. Live-wire Strata verification is an operator runbook
+§7-8. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ## 2. Pillar A — dev harness
@@ -42,8 +42,7 @@ Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 Goal: an AI (nagent's own agents or any external agent via the API)
 drives development on the **user's** projects end-to-end: task in →
 isolated run → patch + machine-checked results → draft PR → agent
-pre-review (HL12) → human review → merge. Repo-internal DX stays out
-of scope.
+pre-review → human review → merge. Repo-internal DX stays out of scope.
 
 ### 2.1 Context features
 
@@ -59,6 +58,13 @@ topology).
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
   data. Scope (product API only vs in-repo bench tasks): §7-5.
+- **S3 — blueprint template export/import** (S): `GET
+  /api/blueprints/:name/export` returns a portable JSON (graph +
+  metadata, no credentials); `POST /api/blueprints/import` creates a
+  blueprint from a JSON payload (validated by `nagent-blueprints`
+  before DB write). "Export" button in the blueprint editor; "Import"
+  in the blueprints tab toolbar. Enables manual template sharing
+  between instances and versioning of personal templates as files.
 
 ### 2.3 Harness autonomy additions
 
@@ -71,25 +77,12 @@ topology).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`) on the first run of a sandbox.
-- **HL12 — pre-merge PR review** — **SHIPPED**: on demand (the
-  shipped `pr-review` blueprint template), the agent re-reads a
-  draft PR's diff and drafts review comments — the pre-merge
-  complement of HL8 (which watches what happens after merge).
-  Comments go through the existing human-gated GitHub write path
-  (`github_add_pr_comment`, parked approval); the agent never
-  approves, merges or pushes. The automatic trigger on draft-PR
-  creation remains an optional follow-up (off by default).
-- **HL13 — ask-your-metrics copilot** — **SHIPPED**: natural-language
-  questions over each user's OWN observability stack. The
-  `query_metrics` agent translates to PromQL and issues read-only
-  GETs against per-user-configured Prometheus / VictoriaMetrics
-  endpoints (Settings → Integrations → Metrics; vault-blob pattern
-  like GitHub accounts). mTLS client certificates are stored
-  AES-256-GCM encrypted in the per-user credentials vault and
-  presented per endpoint. The operator config (`[agents.metrics]`)
-  keeps egress policy only (allowlist, fail-closed like MCP).
-  LogQL/Loki and deploy correlation remain follow-ups. Decision
-  §7-13: per-user vault. See `docs/integrations/metrics.md`.
+- **U8 — diff side-by-side view** (M). Toggle "Unified / Split" in the
+  diff drawer (run view + sandbox explorer). Split view renders two
+  synchronized scroll panes (old left, new right) with per-line
+  alignment. Reuses the existing unified-diff parser
+  (`sandboxes/diff.rs::parse_unified_diff`); the split rendering is
+  frontend-only (`sandboxes-view.js`, `sandbox-explorer.js`).
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -107,35 +100,54 @@ the daily loop.
 
 ### 3.1 Chat UX depth
 
+- **U1 — command palette** (M). Cmd+K / Ctrl+K opens a fuzzy-search
+  palette over: modes, chat sessions, tasks (`/name` slash commands),
+  blueprints, settings sections, and quick actions ("New task", "Run
+  blueprint X", "Open sandbox Y"). Reuses the slash-command autocomplete
+  pattern from the chat composer. Keyboard-first: arrow keys + Enter,
+  Esc closes.
+- **U2 — keyboard shortcuts overlay** (S). "?" key opens a modal
+  listing all active shortcuts, grouped by context (global, chat,
+  diff view, palette). Dismiss with Esc or backdrop click.
+- **U4 — session timeline view** (M). Toggle in the chat header
+  switches between the full message view and a condensed timeline: one
+  row per event (user message, tool call, approval decision, assistant
+  reply) with timestamp and icon. Click a row → scrolls to the full
+  message. Built on `chat_message_blocks` (migration `0004`).
+- **U6 — smart composer suggestions** (S–M). Contextual suggestion
+  chips above the composer, derived from: attached sandbox (recently
+  modified files), previous session topic, configured integrations
+  ("Check pending PRs", "Summarize inbox"). Dismissible per-session,
+  non-intrusive (subtle ghost chips, not a dropdown).
+- **S4 — cross-session message search** (S–M). BM25 search over
+  `chat_messages` (reuses the `ToolsRouter` BM25 pattern). Search field
+  in the sessions sidebar; results show session title + snippet +
+  timestamp, click navigates to the message. Per-user scoped, capped
+  results (50).
+- **S6 — audit log export** (S). "Export CSV / JSON" button in
+  Settings → Audit. Endpoint `GET /api/audit/export?format=csv|json&
+  from=&to=` streams the caller's audit rows (whitelisted fields:
+  names, statuses, timestamps — never credentials, AGENTS.md §6).
 - Housekeeping: settings search; a UI surface for the shipped
   `x_timeline` agent (CalDAV / email agents and the integrations
   drawer are already shipped).
-- **Shipped**: settings breadcrumbs / deep-links — the URL hash is
-  the single source of truth for navigation state: mode, settings
-  section, and settings sub-tab (e.g. `#/settings/memory/projects`),
-  restored on reload and shareable; localStorage is only the
-  fallback when the hash is empty.
 
 ### 3.2 Integrations breadth
 
 - **Vision first** (`vision_describe(image_url | upload_id)` forwarding
   to an Ollama vision-capable model); image **generation** stays out of
-  scope (much larger lift).
+  scope (much larger lift). X14 multimodal image input shipped
+  (`89612f2`) — the upload + `image_url` content-part pipeline is in
+  place; `vision_describe` is the remaining agent.
 
 §9 recommendation: **drop maps / Home Assistant / translate** (no
 dev-harness value for this persona); keep **vision-first** (screenshot/
 diagram understanding is dev-relevant).
 
-### 3.3 Voice quality — TTS engine (Kokoro v1 shipped; follow-ups remain)
+### 3.3 Voice quality — TTS engine follow-ups
 
-**Shipped** (commit `17d48f6`): Kokoro-82M behind the opt-in `kokoro`
-cargo feature — `crates/nagent-tts/src/kokoro.rs` implementing
-`Synthesizer`, `ort` + espeak-ng G2P fast path, `engine = "piper |
-kokoro"` in `TtsSection`, `scripts/download-kokoro-voices.sh` (pinned
-HF revision + SHA-256), `scripts/benchmark-tts.sh`, `docs/tts.md`.
-Piper stays the default engine.
-
-**Remaining work**:
+Kokoro-82M v1 shipped (`17d48f6`, opt-in `kokoro` cargo feature,
+Piper stays default). Remaining work:
 
 - **misaki-rs G2P swap** (M–L): replace the espeak-ng fast path with a
   pure Rust port of misaki[fr]/misaki[en] (Apache-2.0). espeak-ng is
@@ -148,13 +160,13 @@ Piper stays the default engine.
 - **Benchmark gate** (S): run `scripts/benchmark-tts.sh` + the
   documented MOS listening procedure (docs/tts.md). Gate: Kokoro FR MOS
   ≥ Piper FR + 0.5 AND CPU RTF ≥ 5x on the reference machine. Only
-  then consider flipping the default engine (§7-7).
+  then consider flipping the default engine (§7-6).
 - **v2 browser TTS** (M–L, flagged): Kokoro ONNX via ONNX Runtime Web
   (WebGPU + WASM fallback) + misaki-rs compiled to WASM. Eliminates
   `nagent-voice-service` for TTS — zero server load, zero network
   latency. Model cached in IndexedDB (~86 MB q8). Requires COOP/COEP
   headers for multi-thread WASM. Blocked on: misaki-rs WASM target +
-  French G2P parity (§7-8).
+  French G2P parity (§7-7).
 - **Android** (future, keep in mind): misaki-rs compiled as NDK `.so`
   + Kokoro ONNX via `onnxruntime-android` (prebuilt AAR exists:
   `ffmpegkit-maintained/kokoro-android`). Same G2P codebase as
@@ -179,8 +191,8 @@ Piper stays the default engine.
 ### 3.5 Proactive assistant + trust additions
 
 - **PM3 fragment — reflect over PM2 session digests**: session digests
-  exist; the reflection / adjudication pass over them is still
-  deferred.
+  and memory consolidation shipped; the reflection / adjudication pass
+  over digests is still deferred.
 - **X11 — user profile** (S–M): an editable persona (language,
   verbosity, style, working hours) injected into the system prompt.
 - **B6 — privacy tiers + provider routing** (M–L): every agent
@@ -189,7 +201,7 @@ Piper stays the default engine.
   routed to a trusted provider and egress stays allow-listed. Provider
   cascade with health checks + failover respecting the tiers. Detailed
   plan: `plans/1797412478194-privacy-tiers-provider-cascade.md`
-  (§7-11 recommendation: default `Open` in v1).
+  (§7-10 recommendation: default `Open` in v1).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -219,17 +231,21 @@ first, consumer breadth last. P0 = start now.
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
-| 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
-| 3 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 4 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 5 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 6 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 7 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 8 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 9 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 10 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
-| 11 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 12 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
+| 2 | **U1 command palette + U2 shortcuts overlay** | §3.1 | M + S | Daily-driver UX: keyboard-first navigation across all modes; zero backend dependency |
+| 3 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
+| 4 | **S4 cross-session search + U4 session timeline** | §3.1 | S–M each | Find past conversations fast; navigate long sessions without scrolling |
+| 5 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 6 | **U8 diff side-by-side + S3 blueprint export/import** | §2.3, §2.2 | M + S | Review comfort + template portability for the dev harness |
+| 7 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 9 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 10 | **S6 audit export + U6 smart composer** | §3.1 | S each | Compliance export + contextual productivity |
+| 11 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 12 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 13 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 14 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 15 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 16 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).
@@ -290,23 +306,18 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 3. Trust-zone split: after the run model proves itself (§2).
 4. Cross-user/shared blueprints and schedules: out of v1 (confirm).
 5. HL4 eval scope: product API only, or also in-repo bench tasks?
-6. Cross-session message search as follow-up (BM25 over
-   `chat_messages`)? Auto-archive policy?
-7. Kokoro: flip the engine default after the MOS gate passes?
+6. Kokoro: flip the engine default after the MOS gate passes?
    (Benchmark scripts shipped in `17d48f6`; gate not yet run.)
-8. Browser TTS (v2, §3.3): invest in `misaki-rs` WASM target to
+7. Browser TTS (v2, §3.3): invest in `misaki-rs` WASM target to
    eliminate `nagent-voice-service` for TTS, or keep server-side
    only? Blocked on French G2P parity in WASM.
-9. Anthropic `signature_delta` re-send: schedule a round or keep
+8. Anthropic `signature_delta` re-send: schedule a round or keep
    deferred?
-10. Shell necessity in the dev harness: keep the narrow allowlisted
-    `local_exec` vs structured per-ecosystem runner tools
-    (`cargo_test`, …)?
-11. `privacy_mode = "strict"` as the deployment default, or opt-in?
+9. Shell necessity in the dev harness: keep the narrow allowlisted
+   `local_exec` vs structured per-ecosystem runner tools
+   (`cargo_test`, …)?
+10. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
-12. A "quiet hours" window where only urgent reminders fire?
-13. Metrics mTLS (HL13): RESOLVED — endpoints are per-user config
-    (Settings → Integrations, vault-blob pattern like GitHub
-    accounts); client cert/key in the per-user credentials vault
-    (per-user rotation, same redaction rules); the operator config
-    keeps only egress policy (allowlist, fail-closed like MCP).
+11. A "quiet hours" window where only urgent reminders fire?
+12. Auto-archive policy for old chat sessions (related to S4
+    cross-session search)?
