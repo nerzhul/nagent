@@ -178,7 +178,7 @@ oauth2 = { version = "5", optional = true, default-features = false, features = 
 # wraps the rustls TLS stream itself (`async-smtp` does not do
 # STARTTLS), so we pull `rustls` + `tokio-rustls` + `webpki-roots`.
 imap = { version = "2.4", optional = true, default-features = false }
-imap-proto = { version = "0.10", optional = true }
+imap-proto = { version = "0.17", optional = true }
 async-smtp = { version = "0.10", optional = true, default-features = false, features = ["runtime-tokio"] }
 mailparse = { version = "0.18", optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["logging", "std", "tls12"] }
