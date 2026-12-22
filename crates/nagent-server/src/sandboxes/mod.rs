@@ -22,6 +22,7 @@ pub mod ci;
 pub mod clone;
 pub mod diff;
 pub mod project_map;
+pub mod publish;
 pub mod pull;
 pub mod routes;
 pub mod rules;

@@ -20,6 +20,12 @@
 //! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
 //!   stage named files + create a local commit authored by the caller;
 //!   never pushed (AGENTS.md §7)
+//! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/publish` —
+//!   the deterministic publish pipeline (squash → rebase onto the
+//!   upstream default branch → push → draft PR); parks on a rebase
+//!   conflict for the chat session to fix
+//! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/publish/resume` —
+//!   continue a parked publish once the chat resolved the conflicts
 //! - `GET    /v1/chat/session/{sid}`          — `{id, sandbox_id}` of the session
 //! - `PATCH  /v1/chat/session/{sid} {sandbox}` — attach/detach a sandbox to the session
 //!
@@ -1426,6 +1432,144 @@ pub async fn chat_worktree_commit_handler(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct PublishBody {
+    pub message: String,
+    #[serde(default)]
+    pub pr_title: Option<String>,
+    #[serde(default)]
+    pub pr_body: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/publish` —
+/// the deterministic publish pipeline: squash the session's work into
+/// one commit (a `refs/nagent/pre-publish/<sid>` backup ref keeps the
+/// pre-squash HEAD reachable), rebase onto the fresh upstream default
+/// branch, push, and open a **draft** PR. The push happens only on
+/// this explicit user action, with the caller's vault token riding
+/// the clone askpass posture — the chat agent itself never pushes. A
+/// rebase conflict parks the pipeline (`status = "conflict"`) for the
+/// chat session to fix; `publish/resume` continues. CSRF + write
+/// capability; audit `sandbox_chat_worktree_publish_ok` / `_conflict`
+/// / `_failed`.
+pub async fn chat_worktree_publish_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    Json(body): Json<PublishBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    match super::publish::publish(
+        &store,
+        sb,
+        user.id,
+        session_id,
+        Some(id),
+        &super::publish::PublishRequest {
+            message: &body.message,
+            pr_title: body.pr_title.as_deref(),
+            pr_body: body.pr_body.as_deref(),
+            branch: body.branch.as_deref(),
+            account: body.account.as_deref(),
+            user_name: &user.display_name,
+            user_email: &user.email,
+        },
+    )
+    .await
+    {
+        Ok(out) => {
+            let kind = if out.status == "conflict" {
+                "sandbox_chat_worktree_publish_conflict"
+            } else {
+                "sandbox_chat_worktree_publish_ok"
+            };
+            record_audit(&store, user.id, kind);
+            Ok(Json(out).into_response())
+        }
+        Err(e) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_publish_failed");
+            Err(chat_worktree_err(&e))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublishResumeBody {
+    pub pr_title: String,
+    #[serde(default)]
+    pub pr_body: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/publish/resume` —
+/// continue a parked publish: finish a resolved rebase (`--continue`)
+/// or verify the chat already finished it, then push + draft PR.
+/// Refuses when no publish is parked, when conflicts remain, or when
+/// the rebase was aborted. CSRF + write capability; audit
+/// `sandbox_chat_worktree_publish_resume_ok` / `_conflict` / `_failed`.
+pub async fn chat_worktree_publish_resume_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    Json(body): Json<PublishResumeBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    match super::publish::resume(
+        &store,
+        sb,
+        user.id,
+        session_id,
+        Some(id),
+        &super::publish::ResumeRequest {
+            pr_title: &body.pr_title,
+            pr_body: body.pr_body.as_deref(),
+            branch: body.branch.as_deref(),
+            account: body.account.as_deref(),
+            user_name: &user.display_name,
+            user_email: &user.email,
+        },
+    )
+    .await
+    {
+        Ok(out) => {
+            let kind = if out.status == "conflict" {
+                "sandbox_chat_worktree_publish_resume_conflict"
+            } else {
+                "sandbox_chat_worktree_publish_resume_ok"
+            };
+            record_audit(&store, user.id, kind);
+            Ok(Json(out).into_response())
+        }
+        Err(e) => {
+            record_audit(
+                &store,
+                user.id,
+                "sandbox_chat_worktree_publish_resume_failed",
+            );
+            Err(chat_worktree_err(&e))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RestoreCheckpointBody {
     pub sha: String,
 }
@@ -1648,6 +1792,14 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/commit",
             post(chat_worktree_commit_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/publish",
+            post(chat_worktree_publish_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/publish/resume",
+            post(chat_worktree_publish_resume_handler),
         )
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints",

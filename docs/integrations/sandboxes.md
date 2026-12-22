@@ -354,6 +354,50 @@ left behind by a removal is deleted so re-creation starts clean).
   Restore is a destructive `git reset --hard <sha>` (CSRF + write
   capability, UI confirms first); the sha must be reachable from the
   worktree HEAD. Audit `sandbox_chat_worktree_restore_ok`.
+- `POST /api/sandboxes/:id/chat-worktrees/:session_id/publish` +
+  `POST …/publish/resume` — the deterministic publish pipeline (plan
+  1798000000003), driven from the diff drawer's **Publish…** button.
+  See below.
+
+### Publish pipeline (plan 1798000000003)
+
+`POST …/publish` runs a fixed step sequence — no LLM in the loop:
+
+1. **Squash** — everything the session changed since the merge-base
+   with the fresh upstream tip collapses into ONE commit authored by
+   the caller (message from the dialog). The pre-squash HEAD is kept
+   reachable under `refs/nagent/pre-publish/<session_id>` (restore
+   point). The squash target is the merge-base, not the stored
+   creation commit, so re-running a publish stays idempotent.
+2. **Rebase** — the squashed commit is rebased onto
+   `refs/remotes/origin/<default_branch>` (default branch resolved
+   through the GitHub API, else `origin/HEAD`). On a conflict the
+   stopped state is **kept** and the route answers
+   `status = "conflict"` with the file list: the chat session
+   resolves it (`git rebase --continue` / `--abort` through
+   `local_exec`), then `POST …/publish/resume` continues — it
+   finishes a resolved rebase (`--continue` with `core.editor=true`),
+   or verifies the chat already finished it (clean tree + HEAD
+   containing the upstream tip; an aborted rebase is never pushed).
+3. **Push** — `git push -u origin <branch>` (optional rename first),
+   only on this explicit user action, with the caller's vault token
+   riding the clone askpass posture (`GIT_ASKPASS` in a 0700 temp
+   dir, scrubbed env and streams). The chat agent itself never
+   pushes. The origin must parse through the clone host allow-list
+   (`[sandboxes.git].clone_hosts`, https, no embedded credentials) —
+   that allow-list is what keeps the vault token away from arbitrary
+   hosts; anything else fails closed **before** the first mutation
+   with the manual-push guidance.
+4. **PR** — `POST /repos/{owner}/{repo}/pulls` with `draft: true`
+   hardcoded (the §9.3 ceiling: a human reviews and merges), base =
+   the upstream default branch. The dialog shows the PR link.
+
+Every step is audited (`sandbox_chat_worktree_publish_ok` /
+`_conflict` / `_failed`, `…_resume_ok` / `_conflict` / `_failed`),
+CSRF-checked and write-capability-gated like the sync route. The
+local phase (squash + rebase) is unit-tested with real git fixtures
+in `sandboxes::publish`; the route guards are covered by
+`tests/sandboxes_publish_e2e.rs`.
 
 ## Project rules injection (plan 1797985400000 H5)
 

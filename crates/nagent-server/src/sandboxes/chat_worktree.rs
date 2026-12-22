@@ -310,7 +310,7 @@ pub async fn diff(
     .map_err(ChatWorktreeError::BadRequest)
 }
 
-const MAX_COMMIT_MESSAGE_CHARS: usize = 2_000;
+pub(crate) const MAX_COMMIT_MESSAGE_CHARS: usize = 2_000;
 
 /// Validate one path argument for `git add`: relative, no `..`, no
 /// leading dash (option injection), no control characters.
@@ -340,6 +340,27 @@ pub struct CommitRequest<'a> {
     pub message: &'a str,
     pub user_name: &'a str,
     pub user_email: &'a str,
+}
+
+/// The committer identity rules shared by the commit route and the
+/// publish pipeline: non-empty, no control characters (the values ride
+/// `-c user.name=…` per-command args).
+pub(crate) fn validate_committer_identity(
+    name: &str,
+    email: &str,
+) -> Result<(), ChatWorktreeError> {
+    let name = name.trim();
+    let email = email.trim();
+    if name.is_empty()
+        || email.is_empty()
+        || name.chars().any(|c| c.is_control())
+        || email.chars().any(|c| c.is_control())
+    {
+        return Err(ChatWorktreeError::BadRequest(
+            "invalid committer identity".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
@@ -374,17 +395,7 @@ pub async fn commit(
     for f in req.files {
         validate_commit_path(f)?;
     }
-    let name = req.user_name.trim();
-    let email = req.user_email.trim();
-    if name.is_empty()
-        || email.is_empty()
-        || name.chars().any(|c| c.is_control())
-        || email.chars().any(|c| c.is_control())
-    {
-        return Err(ChatWorktreeError::BadRequest(
-            "invalid committer identity".into(),
-        ));
-    }
+    validate_committer_identity(req.user_name, req.user_email)?;
     let resolved = resolve_worktree(store, sb, user_id, session_id, expected_sandbox).await?;
     if !resolved.write {
         return Err(ChatWorktreeError::Conflict(
@@ -398,8 +409,8 @@ pub async fn commit(
     worktree::git_wt(&resolved.wt, &add_args)
         .await
         .map_err(ChatWorktreeError::BadRequest)?;
-    let name_arg = format!("user.name={name}");
-    let email_arg = format!("user.email={email}");
+    let name_arg = format!("user.name={}", req.user_name.trim());
+    let email_arg = format!("user.email={}", req.user_email.trim());
     worktree::git_wt(
         &resolved.wt,
         &["-c", &name_arg, "-c", &email_arg, "commit", "-m", message],

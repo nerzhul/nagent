@@ -87,7 +87,7 @@ fn read_capped_bytes(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) {
 
 /// Run one git command in `cwd` with the clone's scrubbed env +
 /// askpass wiring. `argv[0]` must be `git`.
-async fn run_git(
+pub(crate) async fn run_git(
     cwd: &Path,
     argv: &[String],
     guard: &AskpassGuard,
@@ -158,8 +158,9 @@ async fn run_git(
 
 /// Run a credential-free git command in `cwd` with the scrubbed env
 /// (no askpass, no token to scrub) — used by the worktree sync for the
-/// local-only steps (`status`, `rebase`, `rev-parse`).
-async fn run_git_local(
+/// local-only steps (`status`, `rebase`, `rev-parse`) and by the
+/// publish pipeline.
+pub(crate) async fn run_git_local(
     cwd: &Path,
     argv: &[&str],
     timeout_ms: u64,
@@ -586,27 +587,25 @@ pub async fn sync_worktree(
     out.onto = onto_label.clone();
     out.fetched = fetched;
 
-    let rebase = run_git_local(
-        wt_dir,
-        &crate::sandboxes::checkpoints::identity_args_with(&["rebase", &onto]),
-        timeout_ms,
-        cap,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    let rebase_ok = rebase.ok();
-    let rebase_stderr = rebase.stderr.clone();
-    out.steps.push(rebase.into());
-
-    if rebase_ok {
+    let rb = rebase_onto(wt_dir, &onto, timeout_ms, cap).await?;
+    out.steps.push(rb.step.into());
+    if rb.ok {
         out.ok = true;
         out.after = head_sha(wt_dir).await;
         out.message = format!("Rebased onto {onto_label}.");
         return Ok(out);
     }
+    out.conflict = true;
+    out.conflicted_files = rb.conflicted_files;
+    out.message = rb.message;
+    Ok(out)
+}
 
-    // A stopped rebase means a conflict: keep the state for the chat
-    // session and report the conflicted files.
+pub(crate) async fn rebase_in_progress(
+    wt_dir: &Path,
+    timeout_ms: u64,
+    cap: usize,
+) -> Result<bool, String> {
     let git_path = run_git_local(
         wt_dir,
         &["rev-parse", "--git-path", "rebase-merge"],
@@ -615,40 +614,103 @@ pub async fn sync_worktree(
     )
     .await
     .map_err(|e| e.to_string())?;
-    let in_rebase = match git_path.exit_code {
+    Ok(match git_path.exit_code {
         Some(0) => {
             let p = git_path.stdout.trim();
-            !p.is_empty() && std::path::Path::new(p).exists()
+            if p.is_empty() {
+                false
+            } else {
+                let candidate = std::path::Path::new(p);
+                // `--git-path` answers a cwd-relative path for plain
+                // repos and an absolute one for linked worktrees —
+                // resolve both against `wt_dir`, never the process cwd.
+                let resolved = if candidate.is_absolute() {
+                    candidate.to_path_buf()
+                } else {
+                    wt_dir.join(candidate)
+                };
+                resolved.exists()
+            }
         }
         _ => false,
-    };
-    if in_rebase {
-        out.conflict = true;
-        // Unmerged paths from `status --porcelain` (XY where X or Y is
-        // `U`) — more reliable across git versions than the diff
-        // `--diff-filter=U` filter during an in-progress rebase.
-        let status = run_git_local(wt_dir, &["status", "--porcelain"], timeout_ms, cap)
-            .await
-            .map_err(|e| e.to_string())?;
-        out.conflicted_files = status
-            .stdout
-            .lines()
-            .filter_map(|l| {
-                let xy = l.get(..2)?;
-                if xy.contains('U') {
-                    Some(l.get(3..).unwrap_or("").trim().to_string())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        out.message = format!(
-            "Rebase stopped on a conflict ({} file(s)) — resolve it in the chat session (`git rebase --continue` / `--abort` are allowed there), or abort the rebase to get back.",
-            out.conflicted_files.len()
-        );
-        return Ok(out);
-    }
+    })
+}
 
+/// Unmerged paths from `status --porcelain` (XY where X or Y is `U`) —
+/// more reliable across git versions than the diff `--diff-filter=U`
+/// filter during an in-progress rebase.
+pub(crate) async fn unmerged_files(
+    wt_dir: &Path,
+    timeout_ms: u64,
+    cap: usize,
+) -> Result<Vec<String>, String> {
+    let status = run_git_local(wt_dir, &["status", "--porcelain"], timeout_ms, cap)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(status
+        .stdout
+        .lines()
+        .filter_map(|l| {
+            let xy = l.get(..2)?;
+            if xy.contains('U') {
+                Some(l.get(3..).unwrap_or("").trim().to_string())
+            } else {
+                None
+            }
+        })
+        .collect())
+}
+
+pub(crate) struct RebaseOutcome {
+    pub ok: bool,
+    pub conflict: bool,
+    pub conflicted_files: Vec<String>,
+    pub message: String,
+    pub step: PullStep,
+}
+
+/// Rebase the worktree HEAD onto `onto`. On a conflict the stopped
+/// state is **kept** so the chat session can fix it and the conflicted
+/// files are reported; any other failure is an `Err` carrying the
+/// scrubbed stderr.
+pub(crate) async fn rebase_onto(
+    wt_dir: &Path,
+    onto: &str,
+    timeout_ms: u64,
+    cap: usize,
+) -> Result<RebaseOutcome, String> {
+    let rebase = run_git_local(
+        wt_dir,
+        &crate::sandboxes::checkpoints::identity_args_with(&["rebase", onto]),
+        timeout_ms,
+        cap,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if rebase.ok() {
+        return Ok(RebaseOutcome {
+            ok: true,
+            conflict: false,
+            conflicted_files: Vec::new(),
+            message: format!("Rebased onto {onto}."),
+            step: rebase,
+        });
+    }
+    let rebase_stderr = rebase.stderr.clone();
+    if rebase_in_progress(wt_dir, timeout_ms, cap).await? {
+        let conflicted_files = unmerged_files(wt_dir, timeout_ms, cap).await?;
+        let message = format!(
+            "Rebase stopped on a conflict ({} file(s)) — resolve it in the chat session (`git rebase --continue` / `--abort` are allowed there), or abort the rebase to get back.",
+            conflicted_files.len()
+        );
+        return Ok(RebaseOutcome {
+            ok: false,
+            conflict: true,
+            conflicted_files,
+            message,
+            step: rebase,
+        });
+    }
     Err(format!("`git rebase` failed: {}", rebase_stderr.trim()))
 }
 

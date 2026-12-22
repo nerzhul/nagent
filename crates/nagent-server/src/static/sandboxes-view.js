@@ -627,7 +627,7 @@ function buildDiffMeta(f) {
   return meta;
 }
 
-function renderDiffBody(host, d, download, commitUrl = null) {
+function renderDiffBody(host, d, download, commitUrl = null, publishUrl = null, resumeUrl = null) {
   host.textContent = "";
   const header = document.createElement("div");
   header.className = "sandbox-diff-header";
@@ -665,6 +665,17 @@ function renderDiffBody(host, d, download, commitUrl = null) {
       openCommitDialog(commitUrl, (d && Array.isArray(d.files) ? d.files : []));
     });
     header.appendChild(commitBtn);
+  }
+  if (publishUrl) {
+    const publishBtn = document.createElement("button");
+    publishBtn.type = "button";
+    publishBtn.className = "ghost";
+    publishBtn.textContent = "Publish…";
+    publishBtn.title = "Squash the session's work into one commit, rebase onto the upstream default branch, push and open a draft PR";
+    publishBtn.addEventListener("click", () => {
+      openPublishDialog(publishUrl, resumeUrl);
+    });
+    header.appendChild(publishBtn);
   }
   host.appendChild(header);
 
@@ -865,6 +876,240 @@ function openCommitDialog(commitUrl, files) {
   msgInput.focus();
 }
 
+function openPublishDialog(publishUrl, resumeUrl) {
+  const overlay = document.createElement("div");
+  overlay.className = "drawer";
+  overlay.dataset.open = "true";
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "drawer__scrim";
+  scrim.setAttribute("aria-label", "Close");
+  const panel = document.createElement("aside");
+  panel.className = "drawer__panel drawer__panel--narrow";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-label", "Publish worktree");
+  panel.style.transform = "none";
+  panel.style.visibility = "visible";
+
+  const head = document.createElement("header");
+  head.className = "drawer__head";
+  const titleEl = document.createElement("h2");
+  titleEl.className = "drawer__title";
+  titleEl.textContent = "Publish worktree";
+  head.appendChild(titleEl);
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "drawer__close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  head.appendChild(closeBtn);
+  panel.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "drawer__body";
+  panel.appendChild(body);
+
+  const info = document.createElement("p");
+  info.className = "prs-status";
+  info.textContent = "Squashes the session's commits into one, rebases onto the upstream default branch, pushes the branch and opens a draft PR. A rebase conflict parks the pipeline for the chat session to fix.";
+  body.appendChild(info);
+
+  const msgLabel = document.createElement("label");
+  msgLabel.className = "commit-message-label";
+  msgLabel.textContent = "Commit message";
+  const msgInput = document.createElement("textarea");
+  msgInput.className = "commit-message-input";
+  msgInput.rows = 3;
+  msgInput.placeholder = "feat: describe the change…";
+  msgInput.maxLength = 2000;
+  msgLabel.appendChild(msgInput);
+  body.appendChild(msgLabel);
+
+  const branchLabel = document.createElement("label");
+  branchLabel.className = "commit-message-label";
+  branchLabel.textContent = "Branch (optional — empty keeps the current one)";
+  const branchInput = document.createElement("input");
+  branchInput.type = "text";
+  branchInput.className = "commit-message-input";
+  branchInput.maxLength = 256;
+  branchLabel.appendChild(branchInput);
+  body.appendChild(branchLabel);
+
+  const titleLabel = document.createElement("label");
+  titleLabel.className = "commit-message-label";
+  titleLabel.textContent = "PR title (optional — defaults to the commit message first line)";
+  const titleInput = document.createElement("input");
+  titleInput.type = "text";
+  titleInput.className = "commit-message-input";
+  titleInput.maxLength = 256;
+  titleLabel.appendChild(titleInput);
+  body.appendChild(titleLabel);
+
+  const bodyLabel = document.createElement("label");
+  bodyLabel.className = "commit-message-label";
+  bodyLabel.textContent = "PR body (optional)";
+  const bodyInput = document.createElement("textarea");
+  bodyInput.className = "commit-message-input";
+  bodyInput.rows = 3;
+  bodyInput.maxLength = 20000;
+  bodyLabel.appendChild(bodyInput);
+  body.appendChild(bodyLabel);
+
+  const status = document.createElement("p");
+  status.className = "prs-status";
+  body.appendChild(status);
+
+  const conflictBox = document.createElement("div");
+  conflictBox.style.display = "none";
+  body.appendChild(conflictBox);
+
+  const actions = document.createElement("div");
+  actions.className = "commit-dialog-actions";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "ghost";
+  cancelBtn.textContent = "Cancel";
+  const publishBtn = document.createElement("button");
+  publishBtn.type = "button";
+  publishBtn.className = "ghost";
+  publishBtn.textContent = "Publish";
+  actions.appendChild(cancelBtn);
+  actions.appendChild(publishBtn);
+  body.appendChild(actions);
+
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKeydown, true);
+  };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+  };
+  scrim.addEventListener("click", close);
+  closeBtn.addEventListener("click", close);
+  cancelBtn.addEventListener("click", close);
+  document.addEventListener("keydown", onKeydown, true);
+
+  const prTitle = () => titleInput.value.trim() || msgInput.value.trim().split("\n")[0].slice(0, 256);
+  const prPayload = () => ({
+    pr_title: prTitle(),
+    pr_body: bodyInput.value.trim() || undefined,
+    branch: branchInput.value.trim() || undefined,
+  });
+
+  const showPublished = (resp) => {
+    conflictBox.style.display = "none";
+    status.dataset.state = "ok";
+    status.textContent = "";
+    const link = document.createElement("a");
+    link.href = resp.pr_url || "#";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = `Open draft PR #${resp.pr_number ?? ""}`;
+    status.appendChild(link);
+    publishBtn.disabled = true;
+  };
+
+  const showConflict = (resp) => {
+    status.dataset.state = "error";
+    status.textContent = resp.message || "Rebase conflict — resolve it in the chat session, then Resume.";
+    conflictBox.textContent = "";
+    conflictBox.style.display = "";
+    const files = Array.isArray(resp.conflicted_files) ? resp.conflicted_files : [];
+    if (files.length) {
+      const list = document.createElement("ul");
+      for (const f of files) {
+        const li = document.createElement("li");
+        const code = document.createElement("code");
+        code.textContent = f;
+        li.appendChild(code);
+        list.appendChild(li);
+      }
+      conflictBox.appendChild(list);
+    }
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "ghost";
+    copyBtn.textContent = "Copy chat prompt";
+    copyBtn.addEventListener("click", () => {
+      const prompt = `The publish pipeline parked on a rebase conflict in this worktree (${files.join(", ")}). Resolve the conflicts, run git rebase --continue, then tell me to resume the publish.`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(prompt).then(() => {
+          copyBtn.textContent = "Copied";
+        }, () => {
+          copyBtn.textContent = "Copy failed";
+        });
+      }
+    });
+    conflictBox.appendChild(copyBtn);
+    const resumeBtn = document.createElement("button");
+    resumeBtn.type = "button";
+    resumeBtn.className = "ghost";
+    resumeBtn.textContent = "Resume";
+    resumeBtn.addEventListener("click", async () => {
+      resumeBtn.disabled = true;
+      status.dataset.state = "";
+      status.textContent = "Resuming…";
+      try {
+        const resp2 = await apiFetch(resumeUrl, "POST", prPayload());
+        if (resp2 && resp2.status === "published") {
+          showPublished(resp2);
+        } else if (resp2 && resp2.status === "conflict") {
+          showConflict(resp2);
+        } else {
+          status.dataset.state = "error";
+          status.textContent = `Unexpected response: ${JSON.stringify(resp2)}`;
+        }
+      } catch (err) {
+        status.dataset.state = "error";
+        status.textContent = `Resume failed: ${err.message}`;
+      }
+      resumeBtn.disabled = false;
+    });
+    conflictBox.appendChild(resumeBtn);
+  };
+
+  publishBtn.addEventListener("click", async () => {
+    const message = msgInput.value.trim();
+    if (!message) {
+      status.dataset.state = "error";
+      status.textContent = "Commit message is required.";
+      return;
+    }
+    publishBtn.disabled = true;
+    status.dataset.state = "";
+    status.textContent = "Publishing…";
+    try {
+      const resp = await apiFetch(publishUrl, "POST", {
+        message,
+        ...prPayload(),
+      });
+      if (resp && resp.status === "published") {
+        showPublished(resp);
+      } else if (resp && resp.status === "conflict") {
+        showConflict(resp);
+        publishBtn.disabled = false;
+      } else {
+        status.dataset.state = "error";
+        status.textContent = `Unexpected response: ${JSON.stringify(resp)}`;
+        publishBtn.disabled = false;
+      }
+    } catch (err) {
+      status.dataset.state = "error";
+      status.textContent = `Publish failed: ${err.message}`;
+      publishBtn.disabled = false;
+    }
+  });
+
+  overlay.appendChild(scrim);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  msgInput.focus();
+}
+
 async function downloadPatch(sb, url, name) {
   try {
     const resp = await fetch(url, {
@@ -1017,7 +1262,7 @@ function makeDrawer(title, subtitle, opts = {}) {
   return { body };
 }
 
-function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitUrl = null }) {
+function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitUrl = null, publishUrl = null, resumeUrl = null }) {
   const { body } = makeDrawer(title, subtitle, {
     wide: true,
     bodyClass: "sandbox-diff-drawer-body",
@@ -1029,7 +1274,7 @@ function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitU
 
   apiFetch(url, "GET")
     .then((d) => {
-      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName), commitUrl);
+      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName), commitUrl, publishUrl, resumeUrl);
     })
     .catch((err) => {
       body.textContent = "";
@@ -1296,6 +1541,8 @@ function renderChatWorktrees(tbody, sb, list) {
       patchUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/diff?format=patch`,
       patchName: `${w.dest}-chat-worktree.patch`,
       commitUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/commit`,
+      publishUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/publish`,
+      resumeUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/publish/resume`,
     }));
     actionsTd.appendChild(diffBtn);
     const syncBtn = document.createElement("button");
@@ -1696,6 +1943,8 @@ async function openChatWorktreeDiff() {
       patchUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/diff?format=patch`,
       patchName: `${w.dest}-chat-worktree.patch`,
       commitUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/commit`,
+      publishUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/publish`,
+      resumeUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/publish/resume`,
     });
     return true;
   } catch (_e) {
