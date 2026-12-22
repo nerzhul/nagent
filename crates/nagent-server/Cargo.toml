@@ -162,7 +162,7 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"], op
 # ONNX-based Piper TTS moved to `nagent-tts`; the server only
 # consumes the engine through that crate.
 meval = { version = "0.2", optional = true }
-argon2 = "0.5"
+argon2 = "0.6"
 # OIDC authorization-code + PKCE flow (`auth/oidc.rs`): discovery,
 # JWKS signature verification, token exchange. Default features carry
 # the `reqwest` + `rustls-tls` backend, so the client shares the
