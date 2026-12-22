@@ -80,6 +80,7 @@ pub mod skills;
 pub mod specs;
 pub mod tasks;
 pub mod tool_permissions;
+pub mod totp;
 pub mod types;
 pub mod users;
 pub mod webhook_bindings;
@@ -99,6 +100,7 @@ pub use pool::{DbEngine, DbOptions};
 // importing them from `nagent_db::types` regardless of which
 // domain module they came from.
 pub use error::Error;
+pub use totp::{CounterAdvance, NewTotpEnrollment, TotpRecord};
 pub use types::{
     AuthEventRow, AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow,
     GithubCacheRow, LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MemoryUpdateRequest,
@@ -177,6 +179,7 @@ impl Db {
             users: users::Users::new(&self.pool),
             sessions: sessions::Sessions::new(&self.pool),
             passkeys: passkeys::Passkeys::new(&self.pool),
+            totp: totp::Totp::new(&self.pool),
             events: events::Events::new(&self.pool),
             credentials: credentials::Credentials::new(&self.pool),
             preferences: preferences::Preferences::new(&self.pool),
@@ -640,6 +643,7 @@ pub struct AdminDb {
     pub users: users::Users,
     pub sessions: sessions::Sessions,
     pub passkeys: passkeys::Passkeys,
+    pub totp: totp::Totp,
     pub events: events::Events,
     pub credentials: credentials::Credentials,
     pub preferences: preferences::Preferences,

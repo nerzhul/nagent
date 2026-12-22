@@ -25,6 +25,11 @@ use crate::auth::routes::{
     export_settings_handler, get_preferences_handler, logout_handler, me_handler,
     put_preferences_handler,
 };
+use crate::auth::totp_routes::{
+    disable_handler as totp_disable, enroll_confirm_handler as totp_enroll_confirm,
+    enroll_start_handler as totp_enroll_start, login_handler as totp_login,
+    status_handler as totp_status,
+};
 
 #[cfg(feature = "x-agent")]
 use crate::oauth::x::{
@@ -53,6 +58,7 @@ pub fn build_public_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .expect("auth must be Some when the public auth router is mounted");
     let mut public: Router<Arc<AppState>> = Router::new()
         .route("/api/auth/login/password", post(login_handler))
+        .route("/api/auth/login/totp", post(totp_login))
         .route("/api/auth/login/passkey/start", post(passkey_login_start))
         .route("/api/auth/login/passkey/finish", post(passkey_login_finish))
         .route("/api/auth/password/register", post(register_handler));
@@ -95,6 +101,10 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
         // integrations with decrypted vault fields + prompts), used
         // to migrate settings to another instance.
         .route("/api/me/settings/export", post(export_settings_handler))
+        .route("/api/auth/totp/status", get(totp_status))
+        .route("/api/auth/totp/enroll/start", post(totp_enroll_start))
+        .route("/api/auth/totp/enroll/confirm", post(totp_enroll_confirm))
+        .route("/api/auth/totp/disable", post(totp_disable))
         .route("/api/auth/logout", post(logout_handler));
     if auth_state.passkey.as_ref().is_some() {
         protected = protected

@@ -209,6 +209,7 @@ pub struct AuthState {
     pub services: Arc<ServiceRegistry>,
     pub credential_resolver: Option<Arc<CredentialResolver>>,
     pub credentials_key: Option<Arc<CredentialsKey>>,
+    pub totp_challenges: Arc<crate::auth::totp::TotpChallenges>,
     /// Semaphore gating concurrent argon2 hash/verify calls on
     /// the blocking pool (plan R1a). Sized by
     /// `cfg.password.hash_concurrency` at boot; clone once and
@@ -247,6 +248,7 @@ impl std::fmt::Debug for AuthState {
                 "credentials_key",
                 &self.credentials_key.as_ref().map(|_| "<key>"),
             )
+            .field("totp_challenges", &"<totp challenges>")
             .finish()
     }
 }
@@ -272,6 +274,7 @@ impl AuthState {
             services: ServiceRegistry::empty().into_arc(),
             credential_resolver: None,
             credentials_key: None,
+            totp_challenges: Arc::new(crate::auth::totp::TotpChallenges::new()),
             password_semaphore: Arc::new(Semaphore::new(hash_concurrency)),
         }
     }

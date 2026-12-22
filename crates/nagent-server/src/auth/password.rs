@@ -193,6 +193,82 @@ pub struct LoginResponse {
 /// references the type by name.
 pub type PasswordState = crate::AuthState;
 
+pub(crate) async fn create_login_response(
+    state: &crate::AuthState,
+    user: nagent_db::AuthUserRecord,
+    email: &str,
+    ip: std::net::IpAddr,
+    event_kind: &str,
+) -> Result<Response, AuthError> {
+    let ttl = std::time::Duration::from_secs((state.cfg.session_ttl_days as u64) * 24 * 60 * 60);
+    let mut session = require_admin_store_from_auth(state)?
+        .sessions
+        .create(user.id, ttl, Some(&ip.to_string()), None)
+        .await?;
+    let session_token = session
+        .take_plaintext_token()
+        .ok_or_else(|| AuthError::Internal("create_session did not mint a token".into()))?;
+
+    state.login_rate_limiter.reset(email, ip);
+
+    let token_hash_for_log = session::sha256_of(
+        &session::decode_session_token(&session_token)
+            .expect("token from create_session must round-trip"),
+    );
+    let token_prefix = token_hash_for_log[..3]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    tracing::info!(
+        event = "auth.password.login",
+        outcome = "ok",
+        user_id = %user.id,
+        ip = %ip,
+        session_hash_prefix = %token_prefix,
+        "password login ok"
+    );
+    require_admin_store_from_auth(state)?
+        .events
+        .record(nagent_db::NewAuthEvent::auth(
+            Some(user.id),
+            event_kind,
+            "local",
+        ));
+
+    let auth_user = AuthUser {
+        id: user.id,
+        email: user.email.clone(),
+        display_name: user.display_name.clone(),
+        provider: user.provider.clone(),
+        roles: Vec::new(),
+        created_at: user.created_at,
+        csrf_token: session.csrf_token.clone(),
+        session_expires_at: session.expires_at,
+        session_token_hash: session.token_hash,
+        session_source: SessionSource::Cookie,
+    };
+    let response_body = LoginResponse {
+        user: auth_user,
+        session_token: session_token.clone(),
+    };
+    let cookie = session::build_set_cookie(
+        state.cfg.cookie_name(),
+        &session_token,
+        state.cfg.cookie_secure(),
+        ttl.as_secs() as i64,
+    );
+    let mut response = (StatusCode::OK, Json(response_body)).into_response();
+    response.headers_mut().insert(
+        axum::http::header::SET_COOKIE,
+        cookie
+            .parse()
+            .map_err(|error: axum::http::header::InvalidHeaderValue| {
+                AuthError::Internal(format!("set-cookie parse: {error}"))
+            })?,
+    );
+    Ok(response)
+}
+
 pub async fn login_handler(
     State(state): State<crate::AuthState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -283,95 +359,26 @@ pub async fn login_handler(
         return Err(AuthError::InvalidCredentials);
     }
 
-    let ttl = std::time::Duration::from_secs((state.cfg.session_ttl_days as u64) * 24 * 60 * 60);
-    let mut session = require_admin_store_from_auth(&state)?
-        .sessions
-        .create(user.id, ttl, Some(&ip.to_string()), None)
+    let totp = require_admin_store_from_auth(&state)?
+        .totp
+        .get(user.id)
         .await?;
-    // Pull the plaintext token out of the
-    // SessionRecord exactly once — it is the only moment the
-    // token is held in this scope. After this line the token
-    // either lives in the cookie, the JSON body, or has been
-    // moved into the local `session_token` binding; the DB only
-    // ever sees the hash (`session.token_hash`).
-    let session_token = session
-        .take_plaintext_token()
-        .ok_or_else(|| AuthError::Internal("create_session did not mint a token".into()))?;
+    if totp.as_ref().is_some_and(|record| record.enabled) {
+        let challenge_token = state
+            .totp_challenges
+            .create_login(user.id, user.email.clone(), ip);
+        return Ok((
+            StatusCode::PRECONDITION_REQUIRED,
+            Json(serde_json::json!({
+                "error": "second factor required",
+                "challenge_token": challenge_token,
+                "expires_in": crate::auth::totp::CHALLENGE_TTL.as_secs(),
+            })),
+        )
+            .into_response());
+    }
 
-    state.login_rate_limiter.reset(&body.email, ip);
-
-    // The log line includes a 6-byte prefix of the SHA-256 of
-    // the token for log correlation without leaking the
-    // plaintext.
-    let token_hash_for_log = crate::auth::session::sha256_of(
-        &crate::auth::session::decode_session_token(&session_token)
-            .expect("token from create_session must round-trip"),
-    );
-    let token_prefix = &token_hash_for_log[..3]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    tracing::info!(
-        event = "auth.password.login",
-        outcome = "ok",
-        email = %user.email,
-        user_id = %user.id,
-        ip = %ip,
-        session_hash_prefix = %token_prefix,
-        "password login ok"
-    );
-    require_admin_store_from_auth(&state)?
-        .events
-        .record(nagent_db::NewAuthEvent::auth(
-            Some(user.id),
-            "login_ok",
-            "local",
-        ));
-
-    let auth_user = AuthUser {
-        id: user.id,
-        email: user.email.clone(),
-        display_name: user.display_name.clone(),
-        provider: user.provider.clone(),
-        roles: Vec::new(),
-        created_at: user.created_at,
-        csrf_token: session.csrf_token.clone(),
-        session_expires_at: session.expires_at,
-        // The JSON body's `session_token`
-        // carries the plaintext (the only thing the client sees);
-        // `AuthUser.session_token_hash` carries the SHA-256 (the
-        // only thing the server holds) so handlers like
-        // `logout_handler` can call
-        // `delete_session(&user.session_token_hash)` without an
-        // extra round-trip.
-        session_token_hash: session.token_hash,
-        // The login response carries the token in both a cookie
-        // and the JSON body — a browser session is a cookie
-        // source from the CSRF point of view. The body is
-        // informational for API clients (so they can pick up the
-        // bearer alternative later).
-        session_source: SessionSource::Cookie,
-    };
-    let resp = LoginResponse {
-        user: auth_user,
-        session_token: session_token.clone(),
-    };
-    let cookie = session::build_set_cookie(
-        state.cfg.cookie_name(),
-        &session_token,
-        state.cfg.cookie_secure(),
-        ttl.as_secs() as i64,
-    );
-    let mut response = (StatusCode::OK, Json(resp)).into_response();
-    response.headers_mut().insert(
-        axum::http::header::SET_COOKIE,
-        cookie
-            .parse()
-            .map_err(|e: axum::http::header::InvalidHeaderValue| {
-                AuthError::Internal(format!("set-cookie parse: {e}"))
-            })?,
-    );
-    Ok(response)
+    create_login_response(&state, user, &body.email, ip, "login_ok").await
 }
 
 /// `POST /api/auth/password/register` — body:
