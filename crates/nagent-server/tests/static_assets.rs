@@ -1776,6 +1776,89 @@ async fn index_html_mounts_shortcuts_modal() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxes_view_has_split_diff_toggle() {
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/sandboxes-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("renderSplitHunks"),
+        "sandboxes-view.js is missing renderSplitHunks — the split diff renderer was not added."
+    );
+    assert!(
+        js.contains("sandbox-diff-view-toggle"),
+        "sandboxes-view.js is missing the side-by-side toggle button."
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains("sandbox-diff-split"),
+        "style.css is missing .sandbox-diff-split rules."
+    );
+    assert!(
+        css.contains(".sandbox-diff-line.diff-del"),
+        "style.css is missing the unified-view deletion row band."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandbox_explorer_renders_deleted_lines_as_rows() {
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/sandbox-explorer.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("buildDeletedRow"),
+        "sandbox-explorer.js is missing buildDeletedRow — removed lines must render as their own red rows."
+    );
+    assert!(
+        !js.contains("explorer-delim-marker"),
+        "sandbox-explorer.js still renders the old 3px deletion tick — removed lines must be full rows."
+    );
+    assert!(
+        js.contains("renderSplitHunks") && js.contains("buildSplitRows"),
+        "sandbox-explorer.js is missing the shared side-by-side diff renderer."
+    );
+    assert!(
+        js.contains("explorer-split-btn"),
+        "sandbox-explorer.js is missing the file-pane view-mode toggle button."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_has_blueprint_export_import_buttons() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"bp-export-btn\""),
+        "index.html is missing #bp-export-btn in the blueprint editor header."
+    );
+    assert!(
+        html.contains("id=\"bp-import-file-btn\""),
+        "index.html is missing #bp-import-file-btn in the blueprint list header."
+    );
+    assert!(
+        html.contains("id=\"bp-import-file-input\""),
+        "index.html is missing #bp-import-file-input (hidden file input)."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn index_html_wraps_app_shell_in_template() {
     // The "global portal" contract: when the server has
     // `auth.enabled = true` and the visitor is anonymous, the

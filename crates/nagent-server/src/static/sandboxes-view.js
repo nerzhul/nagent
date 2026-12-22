@@ -4,7 +4,7 @@ import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 import { isWired, markWired } from "/static/wired.js";
 import { mode } from "/static/mode.js";
 import { router } from "/static/router.js";
-import { SandboxExplorer } from "/static/sandbox-explorer.js";
+import { SandboxExplorer, renderSplitHunks } from "/static/sandbox-explorer.js";
 
 const LIST_PATH = "/api/sandboxes";
 const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
@@ -638,6 +638,13 @@ function renderDiffBody(host, d, download, commitUrl = null) {
     stats.appendChild(document.createTextNode(`base ${d.base || "HEAD"} — ${s.files} file(s) `));
     stats.append(...buildDiffCounts(s.added, s.deleted));
   }
+  let viewMode = "unified";
+  const toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.className = "ghost sandbox-diff-view-toggle";
+  toggleBtn.textContent = "Side by side";
+  toggleBtn.title = "Toggle unified / side-by-side diff";
+  header.appendChild(toggleBtn);
   header.appendChild(stats);
   const dlBtn = document.createElement("button");
   dlBtn.type = "button";
@@ -680,23 +687,36 @@ function renderDiffBody(host, d, download, commitUrl = null) {
       fileDiv.dataset.collapsed = collapsed ? "false" : "true";
     });
     fileDiv.appendChild(head);
-    const pre = document.createElement("pre");
-    pre.className = "sandbox-diff-hunks";
+    const unifiedPre = document.createElement("pre");
+    unifiedPre.className = "sandbox-diff-hunks";
     for (const h of f.hunks || []) {
       const hSpan = document.createElement("span");
       hSpan.className = "sandbox-diff-hunk-header";
       hSpan.textContent = h.header;
-      pre.appendChild(hSpan);
+      unifiedPre.appendChild(hSpan);
       for (const l of h.lines || []) {
         const lSpan = document.createElement("span");
         lSpan.className = `sandbox-diff-line ${diffLineClass(l.prefix)}`;
         lSpan.textContent = `${l.prefix}${l.text}`;
-        pre.appendChild(lSpan);
+        unifiedPre.appendChild(lSpan);
       }
     }
-    fileDiv.appendChild(pre);
+    const splitDiv = renderSplitHunks(f);
+    splitDiv.style.display = "none";
+    fileDiv.appendChild(unifiedPre);
+    fileDiv.appendChild(splitDiv);
     host.appendChild(fileDiv);
   }
+  toggleBtn.addEventListener("click", () => {
+    viewMode = viewMode === "unified" ? "split" : "unified";
+    toggleBtn.textContent = viewMode === "unified" ? "Side by side" : "Unified";
+    for (const fd of host.querySelectorAll(".sandbox-diff-file")) {
+      const u = fd.querySelector(".sandbox-diff-hunks");
+      const s = fd.querySelector(".sandbox-diff-split");
+      if (u) u.style.display = viewMode === "unified" ? "" : "none";
+      if (s) s.style.display = viewMode === "split" ? "" : "none";
+    }
+  });
   if (d && d.truncated) {
     const p = document.createElement("p");
     p.className = "prs-status";

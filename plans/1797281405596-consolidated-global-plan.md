@@ -100,15 +100,6 @@ the daily loop.
 
 ### 3.1 Chat UX depth
 
-- **U1 — command palette** (M). Cmd+K / Ctrl+K opens a fuzzy-search
-  palette over: modes, chat sessions, tasks (`/name` slash commands),
-  blueprints, settings sections, and quick actions ("New task", "Run
-  blueprint X", "Open sandbox Y"). Reuses the slash-command autocomplete
-  pattern from the chat composer. Keyboard-first: arrow keys + Enter,
-  Esc closes.
-- **U2 — keyboard shortcuts overlay** (S). "?" key opens a modal
-  listing all active shortcuts, grouped by context (global, chat,
-  diff view, palette). Dismiss with Esc or backdrop click.
 - **U4 — session timeline view** (M). Toggle in the chat header
   switches between the full message view and a condensed timeline: one
   row per event (user message, tool call, approval decision, assistant
@@ -231,21 +222,20 @@ first, consumer breadth last. P0 = start now.
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
-| 2 | **U1 command palette + U2 shortcuts overlay** | §3.1 | M + S | Daily-driver UX: keyboard-first navigation across all modes; zero backend dependency |
-| 3 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
-| 4 | **S4 cross-session search + U4 session timeline** | §3.1 | S–M each | Find past conversations fast; navigate long sessions without scrolling |
-| 5 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 6 | **U8 diff side-by-side + S3 blueprint export/import** | §2.3, §2.2 | M + S | Review comfort + template portability for the dev harness |
-| 7 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 9 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 10 | **S6 audit export + U6 smart composer** | §3.1 | S each | Compliance export + contextual productivity |
-| 11 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 12 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 13 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
-| 14 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
-| 15 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
-| 16 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
+| 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
+| 3 | **S4 cross-session search + U4 session timeline** | §3.1 | S–M each | Find past conversations fast; navigate long sessions without scrolling |
+| 4 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 5 | **U8 diff side-by-side + S3 blueprint export/import** | §2.3, §2.2 | M + S | Review comfort + template portability for the dev harness |
+| 6 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
+| 7 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 8 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 9 | **S6 audit export + U6 smart composer** | §3.1 | S each | Compliance export + contextual productivity |
+| 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 11 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 12 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 13 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop. Plan: `plans/1797437121000-factory-board-run-graph.md` |
+| 14 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 15 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.2 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).

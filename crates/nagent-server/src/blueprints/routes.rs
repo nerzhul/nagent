@@ -2,6 +2,10 @@
 //!
 //! - `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/{name}`,
 //!   `POST /api/blueprints/{name}/duplicate`
+//! - `GET /api/blueprints/{name}/export` — portable JSON (name,
+//!   description, graph, skills; no internal id or timestamps)
+//! - `POST /api/blueprints/import` — create from exported JSON, same
+//!   validation as create
 //! - `GET /api/blueprints/meta/node-types` — editor palette descriptors
 //! - `POST /api/blueprints/{name}/run` — SSE run stream
 //! - `GET /api/blueprints/{name}/runs`, `GET/DELETE …/runs/{run_id}`
@@ -267,6 +271,54 @@ pub async fn get_blueprint_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     Ok(Json(blueprint_to_json(&row)).into_response())
+}
+
+pub async fn export_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let graph: Value = serde_json::from_str(&row.graph).unwrap_or(json!({}));
+    let skills: Option<Value> = row
+        .skills
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let body = json!({
+        "name": row.name,
+        "description": row.description,
+        "graph": graph,
+        "skills": skills,
+    });
+    record_audit(&store, user.id, "blueprint_export_ok");
+    Ok(Json(body).into_response())
+}
+
+pub async fn import_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BlueprintBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?;
+    let store = auth_store(&state)?;
+    let req = validate_blueprint_body(bp, &store, user.id, &body).await?;
+    let created = store
+        .for_user(user.id)
+        .blueprints()
+        .create(req)
+        .await
+        .map_err(AuthError::from)?;
+    record_audit(&store, user.id, "blueprint_import_ok");
+    Ok((StatusCode::CREATED, Json(blueprint_to_json(&created))).into_response())
 }
 
 pub async fn update_blueprint_handler(
@@ -2738,6 +2790,11 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 .put(update_blueprint_handler)
                 .delete(delete_blueprint_handler),
         )
+        .route(
+            "/api/blueprints/{name}/export",
+            get(export_blueprint_handler),
+        )
+        .route("/api/blueprints/import", post(import_blueprint_handler))
         .route(
             "/api/blueprints/{name}/duplicate",
             post(duplicate_blueprint_handler),

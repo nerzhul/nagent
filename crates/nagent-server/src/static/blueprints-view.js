@@ -1,4 +1,4 @@
-import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, ref, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
 import { PageHeader } from "/static/vue-components.js";
 import { blueprintRun } from "/static/blueprint-run.js";
@@ -228,6 +228,59 @@ const BlueprintsView = {
       showList,
       apiFetch,
     };
+
+    onMounted(() => {
+      const exportBtn = document.getElementById("bp-export-btn");
+      if (exportBtn && !exportBtn.__bpWired) {
+        exportBtn.__bpWired = true;
+        exportBtn.addEventListener("click", async () => {
+          const name = currentName;
+          if (!name) return;
+          try {
+            const data = await apiFetch(`/api/blueprints/${encodeURIComponent(name)}/export`);
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${name}.blueprint.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            setStatus(`Exported ${name}.`, "ok");
+          } catch (err) {
+            setStatus(`Export failed: ${err.message}`, "error");
+          }
+        });
+      }
+      const importBtn = document.getElementById("bp-import-file-btn");
+      const importInput = document.getElementById("bp-import-file-input");
+      if (importBtn && importInput && !importBtn.__bpWired) {
+        importBtn.__bpWired = true;
+        importBtn.addEventListener("click", () => importInput.click());
+        importInput.addEventListener("change", async () => {
+          const file = importInput.files?.[0];
+          if (!file) return;
+          importInput.value = "";
+          try {
+            const text = await file.text();
+            const body = JSON.parse(text);
+            await apiFetch("/api/blueprints/import", {
+              method: "POST",
+              body,
+            });
+            await loadList(true);
+            document.dispatchEvent(new CustomEvent("blueprints-changed"));
+            setStatus(`Imported ${body.name || file.name}.`, "ok");
+          } catch (err) {
+            setStatus(
+              err.status === 409
+                ? "A blueprint with that name already exists — rename the file or delete the existing blueprint."
+                : `Import failed: ${err.message}`,
+              "error",
+            );
+          }
+        });
+      }
+    });
 
     return {
       blueprints, templates, statusText, statusState, newDialogOpen, newError, newForm,

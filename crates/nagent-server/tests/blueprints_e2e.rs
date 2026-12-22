@@ -1,10 +1,11 @@
 //! End-to-end tests for the blueprints + tasks HTTP surface (plan
 //! 1796228370881): `GET/POST /api/blueprints`,
 //! `GET/PUT/DELETE /api/blueprints/{name}`, `…/duplicate`,
-//! `…/meta/node-types`, `POST …/run` (SSE), `…/runs*`, and
-//! `/api/tasks*` — auth gating, CRUD, duplicate-name 409, graph
-//! validation 400, cross-user isolation, and a full run of a
-//! text → output pipeline (plus a failing LLM node run).
+//! `…/export`, `POST …/import`, `…/meta/node-types`, `POST …/run`
+//! (SSE), `…/runs*`, and `/api/tasks*` — auth gating, CRUD,
+//! duplicate-name 409, graph validation 400, cross-user isolation,
+//! and a full run of a text → output pipeline (plus a failing LLM
+//! node run).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -2606,6 +2607,153 @@ async fn approval_endpoints_are_scoped_to_the_owner() {
             approval["id"].as_str().unwrap()
         ),
         Some(serde_json::json!({ "decision": "maybe" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn blueprint_export_returns_portable_json() {
+    let (h, _store, _uid) = boot("bp_export").await;
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(serde_json::json!({
+            "name": "export-test",
+            "description": "test blueprint for export",
+            "graph": { "version": 1, "nodes": [], "edges": [] },
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/export-test/export",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["name"], "export-test");
+    assert_eq!(body["description"], "test blueprint for export");
+    assert!(body["graph"].is_object());
+    // Portable format: no server-side fields.
+    assert!(
+        body.get("id").is_none(),
+        "export must not carry the internal id"
+    );
+    assert!(
+        body.get("created_at").is_none(),
+        "export must not carry created_at"
+    );
+    assert!(
+        body.get("updated_at").is_none(),
+        "export must not carry updated_at"
+    );
+    assert!(
+        body.get("position").is_none(),
+        "export must not carry position"
+    );
+}
+
+#[tokio::test]
+async fn blueprint_import_creates_from_exported_json() {
+    let (h, _store, _uid) = boot("bp_import").await;
+    let import_body = serde_json::json!({
+        "name": "imported-bp",
+        "description": "imported from file",
+        "graph": { "version": 1, "nodes": [], "edges": [] },
+    });
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints/import",
+        Some(import_body.clone()),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["name"], "imported-bp");
+
+    // Importing the same name again → 409.
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints/import",
+        Some(import_body),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn blueprint_export_cross_user_is_404() {
+    let (h, store, _uid) = boot("bp_export_xuser").await;
+    let other_id = store
+        .admin()
+        .users
+        .create("other@example.com", "Other", "local", Some(b"hash"))
+        .await
+        .expect("create other user");
+    let other_session = store
+        .admin()
+        .sessions
+        .create(other_id, Duration::from_secs(3600), None, None)
+        .await
+        .expect("create other session");
+    let other_bearer = format!(
+        "Bearer {}",
+        other_session
+            .plaintext_token
+            .clone()
+            .expect("plaintext token")
+    );
+
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(serde_json::json!({
+            "name": "private-bp",
+            "description": "secret",
+            "graph": { "version": 1, "nodes": [], "edges": [] },
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Second user tries to export it → 404.
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/blueprints/private-bp/export",
+        None,
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn blueprint_import_validates_graph() {
+    let (h, _store, _uid) = boot("bp_import_badgraph").await;
+    let bad_body = serde_json::json!({
+        "name": "bad-graph",
+        "description": "invalid graph",
+        "graph": { "version": 1, "nodes": "not-an-array", "edges": [] },
+    });
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints/import",
+        Some(bad_body),
         Some(&h.bearer),
     )
     .await;

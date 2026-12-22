@@ -313,7 +313,11 @@ or `AudioCapture` — only the DOM anchor changes.
     hint; deleting the chat session cascade-removes its worktree.
 - **Diff drawer** (right side, `.drawer` overlay): both the repo and
   the chat-worktree **Diff** buttons open it — title + subtitle, base
-  stats, per-file hunks, **Download patch** (`?format=patch`). One
+  stats, per-file hunks, **Download patch** (`?format=patch`). A
+  **Unified/Split** toggle in the drawer header switches between the
+  unified diff and a side-by-side two-column view (deletions left,
+  additions right, context on both sides); split view is a frontend-only
+  transformation of the existing JSON payload (plan 1798000000000). One
   instance at a time; Escape / scrim / × close it. Replaces the old
   inline diff host inside the detail row.
 - **Session context icons in the chat header** (plan 1797985400000
@@ -395,6 +399,14 @@ feature is on.
   instead". The shipped `daily-brief` template is then scheduled from
   the **Tasks** tab (cron is UTC); see `docs/blueprints.md`
   §Shipped templates.
+- **Export / Import file** (plan 1798000000000): the editor header
+  carries an **Export** button that downloads a portable
+  `.blueprint.json` (name / description / graph / skills — no internal
+  id or timestamps) via `GET /api/blueprints/:name/export`. The list
+  header carries an **Import file** button (`#bp-import-file-btn` +
+  hidden file input) that creates a blueprint from such a file via
+  `POST /api/blueprints/import` (same validation as create; a name
+  clash returns 409 and an inline error).
 - **Editor view**: three panes — palette (node types from
   `GET /api/blueprints/meta/node-types`: the v1 `input.text`,
   `input.github_pr`, `input.shortcut_story`, `llm.prompt`,

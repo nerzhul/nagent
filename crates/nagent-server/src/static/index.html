@@ -1185,6 +1185,8 @@
               </li>
             </ul>
           </details>
+          <button id="bp-import-file-btn" type="button" class="ghost" title="Import a blueprint from a JSON file">Import file</button>
+          <input id="bp-import-file-input" type="file" accept=".json,application/json" hidden>
         </template>
       </page-header>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
@@ -1240,6 +1242,7 @@
         <span class="bp-editor-spacer"></span>
         <button id="bp-run-btn" type="button" class="primary">Run</button>
         <button id="bp-dup-btn" type="button" class="ghost">Duplicate</button>
+        <button id="bp-export-btn" type="button" class="ghost">Export</button>
         <button id="bp-save-btn" type="button" class="primary">Save</button>
         <button id="bp-del-btn" type="button" class="ghost danger">Delete</button>
       </header>

@@ -465,15 +465,23 @@ export function renderDiffRuler(el, diffData, totalLines) {
     const span = document.createElement("span");
     span.className = r.kind === "added" ? "ruler-added" : "ruler-deleted";
     const top = ((r.start - 1) / totalLines) * 100;
-    const height = Math.max(((r.end - r.start + 1) / totalLines) * 100, 0.8);
-    span.style.top = `${top}%`;
-    span.style.height = `${height}%`;
+    if (r.kind === "added") {
+      span.style.top = `${top}%`;
+      span.style.height = `${Math.max(((r.end - r.start + 1) / totalLines) * 100, 0.8)}%`;
+    } else {
+      // Deletion positions coincide with the insertion block that
+      // replaced them: park the red tick just above so the green block
+      // (appended later) does not paint over it.
+      span.style.top = `${Math.max(top - 1.2, 0)}%`;
+      span.style.height = "0.9%";
+    }
     el.appendChild(span);
   }
 }
 
-/// File pane header: close button, path title, diff badges.
-export function buildFilePaneHeader(path, diffEntry, onClose) {
+/// File pane header: close button, path title, diff badges, optional
+/// view-mode toggle (inline ↔ side-by-side) supplied by the owner.
+export function buildFilePaneHeader(path, diffEntry, onClose, onToggleView) {
   const header = document.createElement("div");
   header.className = "explorer-header explorer-file-header";
   const closeBtn = document.createElement("button");
@@ -495,11 +503,91 @@ export function buildFilePaneHeader(path, diffEntry, onClose) {
     if (diffEntry.deleted > 0) { const d = document.createElement("span"); d.className = "diff-del"; d.textContent = `−${diffEntry.deleted}`; badges.appendChild(d); }
     header.appendChild(badges);
   }
+  if (onToggleView) {
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "ghost explorer-split-btn";
+    toggleBtn.textContent = "Split";
+    toggleBtn.title = "Toggle inline / side-by-side diff view";
+    toggleBtn.addEventListener("click", () => onToggleView(toggleBtn));
+    header.appendChild(toggleBtn);
+  }
   return header;
 }
 
+/// Align one hunk's lines into side-by-side rows: context lines appear
+/// in both columns, a deletion only on the left, an addition only on
+/// the right; a deletion followed by an addition becomes one "change"
+/// row (old text left, new text right).
+export function buildSplitRows(hunk) {
+  const rows = [];
+  let pendingDels = [];
+  for (const l of hunk.lines || []) {
+    if (l.prefix === "-") {
+      pendingDels.push(l.text);
+    } else if (l.prefix === "+") {
+      if (pendingDels.length > 0) {
+        rows.push({ left: pendingDels.shift(), right: l.text, kind: "change" });
+      } else {
+        rows.push({ left: null, right: l.text, kind: "add" });
+      }
+    } else {
+      while (pendingDels.length > 0) {
+        rows.push({ left: pendingDels.shift(), right: null, kind: "del" });
+      }
+      rows.push({ left: l.text, right: l.text, kind: "ctx" });
+    }
+  }
+  while (pendingDels.length > 0) {
+    rows.push({ left: pendingDels.shift(), right: null, kind: "del" });
+  }
+  return rows;
+}
+
+/// Side-by-side rendering of one diff file's hunks (old left, new
+/// right). Shared by the diff drawer and the chat file column.
+export function renderSplitHunks(file) {
+  const container = document.createElement("div");
+  container.className = "sandbox-diff-split";
+  for (const h of file.hunks || []) {
+    const hHeader = document.createElement("div");
+    hHeader.className = "sandbox-diff-hunk-header";
+    hHeader.textContent = h.header;
+    container.appendChild(hHeader);
+    const table = document.createElement("div");
+    table.className = "sandbox-diff-split-table";
+    for (const row of buildSplitRows(h)) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "sandbox-diff-split-row";
+      const left = document.createElement("span");
+      left.className = "sandbox-diff-split-cell sandbox-diff-split-left";
+      if (row.left !== null) {
+        left.textContent = row.left;
+        if (row.kind === "del" || row.kind === "change") left.classList.add("diff-del-bg");
+      } else {
+        left.classList.add("sandbox-diff-split-empty");
+      }
+      const right = document.createElement("span");
+      right.className = "sandbox-diff-split-cell sandbox-diff-split-right";
+      if (row.right !== null) {
+        right.textContent = row.right;
+        if (row.kind === "add" || row.kind === "change") right.classList.add("diff-add-bg");
+      } else {
+        right.classList.add("sandbox-diff-split-empty");
+      }
+      rowEl.append(left, right);
+      table.appendChild(rowEl);
+    }
+    container.appendChild(table);
+  }
+  return container;
+}
+
 /// Render the code body of a file pane into `body` (line gutter,
-/// numbers, diff marks, actions, syntax highlighting).
+/// numbers, diff marks, actions, syntax highlighting). Removed lines
+/// are rendered as their own red rows (old-file number, `−` gutter)
+/// inserted at the position where the new file no longer has them, so
+/// a replacement shows both sides instead of a bare gutter tick.
 export function renderFileContent(body, fileData, diffData, path, onOpenInChat) {
   const lineDiff = new Map();
   const deletedBefore = new Map();
@@ -510,15 +598,21 @@ export function renderFileContent(body, fileData, diffData, path, onOpenInChat) 
       const m = hunk.header.match(/^@@\s*(-\d+(?:,\d+)?)\s*\+(\d+(?:,\d+)?)\s*@@/);
       if (!m) continue;
       let newLine = parseInt(m[2], 10);
+      let oldLine = parseInt(m[1].slice(1), 10);
       for (const line of hunk.lines || []) {
-        if (line.prefix === "+") { lineDiff.set(newLine, "+"); newLine++; }
-        else if (line.prefix === "-") {
-          // A deletion marks the new-file position where the removed
-          // content used to sit: the next line after it gets the red
-          // gutter bar (deleted lines have no line in the new file).
-          deletedBefore.set(newLine, (deletedBefore.get(newLine) || 0) + 1);
+        if (line.prefix === "+") {
+          lineDiff.set(newLine, "+");
+          newLine++;
+        } else if (line.prefix === "-") {
+          const key = newLine;
+          const list = deletedBefore.get(key) || [];
+          list.push({ text: line.text, old: oldLine });
+          deletedBefore.set(key, list);
+          oldLine++;
+        } else {
+          newLine++;
+          oldLine++;
         }
-        else { newLine++; }
       }
     }
   }
@@ -531,27 +625,37 @@ export function renderFileContent(body, fileData, diffData, path, onOpenInChat) 
   const langMap = { rs: "rust", js: "javascript", ts: "typescript", py: "python", go: "go", json: "json", toml: "toml", md: "markdown", html: "xml", css: "css", yml: "yaml", yaml: "yaml", sh: "bash" };
   const lang = langMap[ext];
 
+  const buildDeletedRow = (del) => {
+    const div = document.createElement("div");
+    div.className = "explorer-file-line diff-del";
+    const gutter = document.createElement("span");
+    gutter.className = "explorer-line-gutter";
+    gutter.textContent = "−";
+    div.appendChild(gutter);
+    const num = document.createElement("span");
+    num.className = "explorer-line-num";
+    num.textContent = String(del.old);
+    div.appendChild(num);
+    const content = document.createElement("span");
+    content.className = "explorer-line-content";
+    if (lang) content.classList.add(`language-${lang}`);
+    content.textContent = del.text;
+    div.appendChild(content);
+    return div;
+  };
+
   lines.forEach((text, i) => {
     const lineNum = i + 1;
-    // Deletion boundaries are drawn as their own thin tick between
-    // lines (VS Code draws them in the gutter margin, never combined
-    // with the line's own decoration) — a replaced block must not show
-    // red over the added line's green.
-    if (deletedBefore.has(lineNum)) {
-      const marker = document.createElement("div");
-      marker.className = "explorer-delim-marker";
-      pre.appendChild(marker);
+    for (const del of deletedBefore.get(lineNum) || []) {
+      pre.appendChild(buildDeletedRow(del));
     }
     const div = document.createElement("div");
     div.className = "explorer-file-line";
-    const prefix = lineDiff.get(lineNum);
-    if (prefix === "+") div.classList.add("diff-add", "bar-added");
-    else if (prefix === "-") div.classList.add("diff-del");
+    if (lineDiff.get(lineNum) === "+") div.classList.add("diff-add", "bar-added");
 
     const gutter = document.createElement("span");
     gutter.className = "explorer-line-gutter";
-    if (prefix === "+") gutter.textContent = "+";
-    else if (prefix === "-") gutter.textContent = "−";
+    if (lineDiff.get(lineNum) === "+") gutter.textContent = "+";
     div.appendChild(gutter);
 
     const num = document.createElement("span");
@@ -566,6 +670,9 @@ export function renderFileContent(body, fileData, diffData, path, onOpenInChat) 
     div.appendChild(content);
     pre.appendChild(div);
   });
+  for (const del of deletedBefore.get(lines.length + 1) || []) {
+    pre.appendChild(buildDeletedRow(del));
+  }
   body.appendChild(pre);
 
   if (fileData.truncated) {

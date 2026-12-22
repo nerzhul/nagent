@@ -10557,7 +10557,8 @@ select {
   transform: rotate(-90deg);
 }
 
-.sandbox-diff-file[data-collapsed="true"] .sandbox-diff-hunks {
+.sandbox-diff-file[data-collapsed="true"] .sandbox-diff-hunks,
+.sandbox-diff-file[data-collapsed="true"] .sandbox-diff-split {
   display: none;
 }
 
@@ -10586,6 +10587,9 @@ select {
   display: block;
   white-space: pre;
 }
+
+.sandbox-diff-line.diff-add { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.sandbox-diff-line.diff-del { background: color-mix(in srgb, var(--error) 10%, transparent); }
 
 .sandbox-diff-empty {
   color: var(--fg-mute);
@@ -11017,6 +11021,8 @@ select {
    where the working diff sits in the file, proportional to line
    numbers, green = insertions, red = deleted positions). */
 .explorer-filewrap { position: relative; flex: 1; min-height: 0; display: flex; }
+.explorer-filewrap[hidden], .explorer-splitwrap[hidden] { display: none; }
+.explorer-splitwrap { flex: 1; min-height: 0; overflow: auto; }
 .explorer-filewrap .explorer-file-body { min-width: 0; }
 .explorer-file-ruler { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; pointer-events: none; }
 .explorer-file-ruler span { position: absolute; left: 1px; right: 1px; border-radius: 1px; }
@@ -11050,15 +11056,10 @@ select {
 .explorer-file-line.diff-add { background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .explorer-file-line.diff-del { background: color-mix(in srgb, var(--error) 12%, transparent); }
 
-/* VS Code-style gutter decorations: a colored bar on the left edge of
-   added lines (green) and at the position where content was deleted
-   (red), so the diff reads at a glance like the editor margin. */
+/* VS Code-style gutter decoration: a colored bar on the left edge of
+   added lines; removed lines are full red rows (.diff-del above). */
 .explorer-file-line.bar-added { box-shadow: inset 3px 0 0 0 var(--ok); }
 
-/* Deletion boundary tick: a thin red dash between lines marking where
-   removed content used to sit (never stacked on a line's own
-   decoration, so an added line keeps its green bar and "+"). */
-.explorer-delim-marker { height: 3px; width: 3px; margin: 1px 0; background: var(--error); border-radius: 1px; flex: none; }
 .explorer-line-gutter { flex: none; width: 1.2rem; text-align: center; user-select: none; color: var(--fg-mute); font-weight: 700; }
 .explorer-file-line.diff-add .explorer-line-gutter { color: var(--ok); }
 .explorer-file-line.diff-del .explorer-line-gutter { color: var(--error); }
@@ -11092,3 +11093,12 @@ select {
 /* gap:0 overrides .drawer__body's 1.6rem gap — the explorer children
    (header, stats, tree) are direct children of the drawer body. */
 .sandbox-explorer-drawer-body { padding: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0; height: 100%; }
+
+.sandbox-diff-split { font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.35; background: var(--code-bg); overflow-x: auto; }
+.sandbox-diff-split-table { display: table; width: 100%; border-collapse: collapse; }
+.sandbox-diff-split-row { display: table-row; }
+.sandbox-diff-split-cell { display: table-cell; width: 50%; padding: 0 0.5rem; white-space: pre-wrap; word-break: break-all; vertical-align: top; }
+.sandbox-diff-split-left { border-right: 1px solid var(--border); }
+.sandbox-diff-split-empty { background: var(--bg-elev); }
+.diff-del-bg { background: color-mix(in srgb, var(--error) 12%, transparent); }
+.diff-add-bg { background: color-mix(in srgb, var(--ok) 12%, transparent); }

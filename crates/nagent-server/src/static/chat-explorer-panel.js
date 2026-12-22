@@ -8,7 +8,7 @@
 // between the tree and the chat; refreshes are event-driven (tool
 // writes, round ends) — there is no manual refresh button and no
 // polling loop.
-import { SandboxExplorer, buildFilePaneHeader, renderFileContent, createFilePane, renderDiffRuler } from "/static/sandbox-explorer.js";
+import { SandboxExplorer, buildFilePaneHeader, renderFileContent, createFilePane, renderDiffRuler, renderSplitHunks } from "/static/sandbox-explorer.js";
 import { getServerSessionId } from "/static/chat/server-sync.js";
 import { mode } from "/static/mode.js";
 
@@ -19,6 +19,7 @@ let explorerJustCreated = false;
 let syncGen = 0;
 let lastNotifyKey = "";
 let fileColumnPath = null;
+let fileColumnSplit = false;
 
 function insertIntoComposer(path) {
   const input = $("chat-input");
@@ -104,11 +105,32 @@ async function openFileInColumn(path, opts = {}) {
     return;
   }
   col.textContent = "";
-  col.appendChild(buildFilePaneHeader(path, diffEntry, closeFileColumn));
   const pane = createFilePane();
   renderFileContent(pane.body, fileData, diffData, path, insertIntoComposer);
   renderDiffRuler(pane.ruler, diffData, fileData.total_lines || 0);
+  let splitWrap = null;
+  if (diffData) {
+    splitWrap = document.createElement("div");
+    splitWrap.className = "explorer-splitwrap";
+    splitWrap.appendChild(renderSplitHunks(diffData));
+  }
+  const applyView = (split) => {
+    pane.wrap.hidden = split;
+    if (splitWrap) splitWrap.hidden = !split;
+  };
+  applyView(fileColumnSplit && Boolean(splitWrap));
+  const header = buildFilePaneHeader(path, diffEntry, closeFileColumn, splitWrap ? (btn) => {
+    fileColumnSplit = !fileColumnSplit;
+    applyView(fileColumnSplit);
+    btn.textContent = fileColumnSplit ? "Unified" : "Split";
+  } : null);
+  if (splitWrap && fileColumnSplit) {
+    const btn = header.querySelector(".explorer-split-btn");
+    if (btn) btn.textContent = "Unified";
+  }
+  col.appendChild(header);
   col.appendChild(pane.wrap);
+  if (splitWrap) col.appendChild(splitWrap);
   fileColumnPath = path;
   col.dataset.open = "true";
 }
@@ -180,6 +202,7 @@ function ensureExplorerFor(target) {
     explorerJustCreated = true;
     // The open file belonged to the previous worktree: drop it.
     closeFileColumn();
+    fileColumnSplit = false;
     panel.textContent = "";
     explorer = new SandboxExplorer(panel, {
       baseUrl: target.baseUrl,
