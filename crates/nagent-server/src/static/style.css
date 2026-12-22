@@ -221,6 +221,42 @@ body {
   flex: 0 0 auto;
 }
 
+/* The theme toggle lives in the auth pill row, right before the sign-out
+   button — same metrics as the other pill actions. Hidden in the
+   collapsed sidebar (56px cannot fit three icons); expanding restores it. */
+.sidebar-foot .auth-pill #theme-toggle-btn {
+  padding: 0.25rem;
+  align-self: center;
+  flex: 0 0 auto;
+}
+
+/* The collapse toggle shares the auth row: it sits to the right of the
+   sign-out button instead of floating at the foot's bottom-left. It
+   stays outside #auth-pill so it remains reachable before the auth
+   probe resolves (the pill is hidden until then). */
+.sidebar-foot-auth-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sidebar-foot-auth-row .auth-pill {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.sidebar-foot-auth-row #sidebar-collapse-btn {
+  align-self: center;
+  flex: 0 0 auto;
+}
+
+/* Collapsed sidebar is 56px wide: drop the user icon so the sign-out
+   button and the collapse arrow fit the row. */
+#app-sidebar.sidebar-collapsed .sidebar-foot-auth-icon {
+  display: none;
+}
+
 .sidebar-foot .sidebar-foot-auth-icon {
   flex: 0 0 auto;
   color: var(--fg-mute);
@@ -287,7 +323,8 @@ body {
 #app-sidebar.sidebar-collapsed #mode-toggle > button span,
 #app-sidebar.sidebar-collapsed .sidebar-foot .version-line,
 #app-sidebar.sidebar-collapsed .auth-pill-text,
-#app-sidebar.sidebar-collapsed #auth-pill-action {
+#app-sidebar.sidebar-collapsed #auth-pill-action,
+#app-sidebar.sidebar-collapsed #theme-toggle-btn {
   display: none;
 }
 
@@ -844,6 +881,10 @@ select, input[type="checkbox"] {
 
 #view-discussion {
   max-width: 1725px;
+  /* Viewport-height view: the chat scrolls inside #chat-messages and
+     the side columns (tree, file, chat) get a bounded height so their
+     own overflow works instead of stretching with the page. */
+  height: 100%;
 }
 
 #view-sandboxes {
@@ -1130,6 +1171,7 @@ select, input[type="checkbox"] {
 .chat-main {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -2511,9 +2553,11 @@ select, input[type="checkbox"] {
   border: 0;
   border-radius: 0;
   padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 2rem;
-  min-height: 360px;
+  min-height: 0;
   max-height: none;
-  overflow-y: visible;
+  /* Internal scrollport: the view is viewport-height, so messages
+     scroll here instead of the whole page. */
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1.35rem;
@@ -10912,6 +10956,76 @@ select {
   display: none;
 }
 
+/* Sub-navigation under a root mode button (Blueprints under Tasks):
+   indent + rail like .sidebar-chats, hidden by default behind the
+   Tasks caret; the item itself is as quiet as the "New chat" row, not
+   a mode button. */
+.sidebar-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 0.35rem 0.75rem;
+  padding: 0.15rem 0 0.15rem 0.7rem;
+  border-left: 1px solid var(--border);
+}
+
+.sidebar-subnav > button {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--fg-mute);
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  justify-content: flex-start;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.sidebar-subnav > button:hover {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.sidebar-subnav > button[aria-selected="true"] {
+  background: var(--bg-elev-2);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sidebar-subnav > button[aria-selected="true"] .mode-icon {
+  color: var(--accent);
+}
+
+/* Collapsed rail (56px): force the sub-nav visible as an icon-only
+   strip so Blueprints stays reachable while the menu is collapsed —
+   the caret itself is hidden there. The `!important` is required: the
+   global `[hidden] { display: none !important }` reset (top of file)
+   would otherwise win over the Vue `:hidden` attribute. */
+#app-sidebar.sidebar-collapsed .sidebar-subnav {
+  display: flex !important;
+  margin: 0;
+  padding: 0;
+  border-left: 0;
+}
+
+#app-sidebar.sidebar-collapsed .sidebar-subnav > button {
+  justify-content: center;
+  padding: 0.5rem 0;
+  gap: 0;
+}
+
+#app-sidebar.sidebar-collapsed .sidebar-subnav > button span {
+  display: none;
+}
+
 .scheduled-body {
   display: flex;
   flex-direction: column;
@@ -10959,3 +11073,98 @@ select {
 #app-sidebar .sidebar-scheduled[hidden] {
   display: none;
 }
+
+/* ─── Sandbox explorer (plan 1797927782729) ─────────────────── */
+.sandbox-explorer { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: 0.8rem; background: var(--bg-elev); color: var(--fg); }
+.explorer-header { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }
+.explorer-header-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.8rem; }
+.explorer-file-close-btn { flex: none; padding: 0.1rem 0.4rem; font-size: 0.85rem; line-height: 1; }
+.explorer-stats { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.75rem; font-size: 0.72rem; color: var(--fg-mute); border-bottom: 1px solid var(--border); }
+.explorer-stats-clean { color: var(--fg-mute); font-style: italic; }
+.explorer-stats-count { flex: 1; }
+.explorer-treeview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.explorer-tree { flex: 1; overflow-y: auto; padding: 0.25rem 0; min-height: 0; }
+.explorer-node-wrap { display: flex; flex-direction: column; }
+.explorer-children[hidden] { display: none; }
+.explorer-node { display: flex; align-items: center; gap: 0.3rem; padding: 0.3rem 0.5rem 0.3rem calc(0.5rem + var(--depth, 0) * 0.9rem); cursor: pointer; user-select: none; white-space: nowrap; border-radius: 6px; margin-right: 0.25rem; }
+.explorer-node:hover { background: var(--bg-elev-2); }
+.explorer-twist { width: 1rem; flex: none; text-align: center; color: var(--fg-mute); font-size: 0.7rem; }
+.explorer-icon { flex: none; width: 1.2rem; display: flex; align-items: center; justify-content: center; color: var(--fg-mute); }
+.explorer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.explorer-badges { flex: none; display: flex; gap: 0.3rem; font-size: 0.68rem; margin-left: auto; }
+.explorer-git-badge { flex: none; font-size: 0.6rem; font-weight: 700; padding: 0 0.25rem; border-radius: 0.2rem; line-height: 1.4; margin-left: 0.2rem; }
+.explorer-git-badge.git-staged { background: var(--ok); color: var(--fg-on-accent); }
+.explorer-git-badge.git-unstaged { background: var(--warn); color: var(--fg-on-accent); }
+.explorer-git-badge.git-untracked { background: var(--fg-mute); color: var(--bg); }
+.explorer-error, .explorer-truncated, .explorer-loading { padding: 0.5rem 0.75rem; color: var(--fg-mute); font-size: 0.78rem; }
+.explorer-error { color: var(--error); }
+.explorer-file-header { gap: 0.4rem; }
+.explorer-fileview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.explorer-fileview[hidden] { display: none; }
+.explorer-file-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+.explorer-file-content { margin: 0; padding: 0.5rem 0; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.45; background: var(--code-bg); flex: 1; }
+
+/* github-dark.min.css (the highlight bundle's theme) ships a blue/purple
+   palette that clashes with the app theme; retint its tokens to the app
+   palette inside the viewer only. */
+.explorer-file-content .hljs,
+.explorer-file-content code { background: transparent; color: var(--fg); }
+.explorer-file-content .hljs-comment,
+.explorer-file-content .hljs-meta,
+.explorer-file-content .hljs-quote { color: var(--fg-mute); font-style: italic; }
+.explorer-file-content .hljs-keyword,
+.explorer-file-content .hljs-selector-tag,
+.explorer-file-content .hljs-built_in,
+.explorer-file-content .hljs-type,
+.explorer-file-content .hljs-doctag { color: var(--accent); }
+.explorer-file-content .hljs-string,
+.explorer-file-content .hljs-regexp,
+.explorer-file-content .hljs-addition { color: var(--ok); }
+.explorer-file-content .hljs-number,
+.explorer-file-content .hljs-attr { color: var(--warn); }
+.explorer-file-content .hljs-deletion { color: var(--error); }
+.explorer-file-content .hljs-title,
+.explorer-file-content .hljs-name,
+.explorer-file-content .hljs-section { color: var(--fg); }
+.explorer-file-line { display: flex; white-space: pre; min-height: 1.45em; }
+.explorer-file-line.diff-add { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.explorer-file-line.diff-del { background: color-mix(in srgb, var(--error) 12%, transparent); }
+
+/* VS Code-style gutter decorations: a colored bar on the left edge of
+   added lines (green) and at the position where content was deleted
+   (red), so the diff reads at a glance like the editor margin. */
+.explorer-file-line.bar-added { box-shadow: inset 3px 0 0 0 var(--ok); }
+.explorer-file-line.bar-deleted { box-shadow: inset 3px 0 0 0 var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
+.explorer-line-gutter { flex: none; width: 1.2rem; text-align: center; user-select: none; color: var(--fg-mute); font-weight: 700; }
+.explorer-file-line.diff-add .explorer-line-gutter { color: var(--ok); }
+.explorer-file-line.diff-del .explorer-line-gutter { color: var(--error); }
+.explorer-line-num { flex: none; width: 3rem; text-align: right; padding-right: 0.75rem; user-select: none; color: var(--fg-mute); font-size: 0.68rem; line-height: 1.45; }
+.explorer-line-content { flex: 1; padding-right: 0.5rem; }
+.explorer-file-actions { flex: none; display: flex; gap: 0.5rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--border); background: var(--bg-elev-2); }
+
+/* ─── Chat side panel ─────────────────────────────────────── */
+.chat-body { flex: 1; display: flex; flex-direction: row; min-height: 0; min-width: 0; }
+.chat-center { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* Side columns read as soft cards (rounded, bordered, floating over
+   the page background with margins) instead of flush slabs — matching
+   the rest of the app's softer geometry. Closed state has zero
+   footprint: width, margin and border all collapse to nothing. */
+#chat-explorer { flex: none; width: 0; overflow: hidden; margin: 0; border: 0 solid var(--border); border-radius: 12px; background: var(--bg-elev); transition: width 200ms var(--ease-spring-out), margin 200ms var(--ease-spring-out); display: flex; flex-direction: column; min-height: 0; }
+#chat-explorer[data-open="true"] { width: 340px; margin: 0.5rem 0.4rem 0.75rem 0.5rem; border-width: 1px; }
+@media (max-width: 640px) {
+  #chat-explorer { position: fixed; top: 0; left: 0; bottom: 0; z-index: 999; width: 100vw; margin: 0; border-radius: 0; border-width: 0; transform: translateX(-100%); transition: transform 200ms var(--ease-spring-out); }
+  #chat-explorer[data-open="true"] { width: 100vw; transform: none; }
+}
+
+/* File viewer column: opens between the tree card and the chat — the
+   chat column is pushed right while it animates open (Copilot-style).
+   The right margin is the breathing room between code and composer. */
+#chat-file { flex: none; width: 0; overflow: hidden; margin: 0; border: 0 solid var(--border); border-radius: 12px; background: var(--code-bg); transition: width 220ms var(--ease-spring-out), margin 220ms var(--ease-spring-out); display: flex; flex-direction: column; min-height: 0; }
+#chat-file[data-open="true"] { width: min(46vw, 780px); margin: 0.5rem 0.75rem 0.75rem 0.4rem; border-width: 1px; }
+@media (max-width: 640px) {
+  #chat-file { position: fixed; top: 0; left: 0; bottom: 0; z-index: 1000; width: 100vw; margin: 0; border-radius: 0; border-width: 0; transform: translateX(-100%); transition: transform 200ms var(--ease-spring-out); }
+  #chat-file[data-open="true"] { width: 100vw; transform: none; }
+}
+/* gap:0 overrides .drawer__body's 1.6rem gap — the explorer children
+   (header, stats, tree) are direct children of the drawer body. */
+.sandbox-explorer-drawer-body { padding: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0; height: 100%; }

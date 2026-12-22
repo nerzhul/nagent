@@ -255,6 +255,30 @@ pub async fn remove(
     Ok(removed)
 }
 
+/// Diff base of a chat worktree: the explicit `base` when given, else
+/// the stored creation sha, else the merge-base of the worktree HEAD
+/// and the clone HEAD (rows written before the base field fell back to
+/// the merge-base). Shared by the diff endpoint and the explorer
+/// numstat endpoint so badges and hunks always use the same base.
+pub async fn resolve_diff_base(
+    resolved: &ResolvedWorktree,
+    base: Option<&str>,
+) -> Result<String, ChatWorktreeError> {
+    if let Some(b) = base {
+        return Ok(b.to_string());
+    }
+    if let Some(stored) = resolved.binding.base.as_deref() {
+        return Ok(stored.to_string());
+    }
+    let main_head = worktree::git_wt(&resolved.repo_dir, &["rev-parse", "HEAD"])
+        .await
+        .map_err(ChatWorktreeError::Internal)?;
+    let mb = worktree::git_wt(&resolved.wt, &["merge-base", "HEAD", main_head.trim()])
+        .await
+        .map_err(ChatWorktreeError::Internal)?;
+    Ok(mb.trim().to_string())
+}
+
 /// Diff of the chat worktree of `session_id`: everything the session
 /// changed there (committed + uncommitted) against the commit the
 /// worktree was created at. The base is the stored creation sha when
@@ -273,27 +297,12 @@ pub async fn diff(
     format: Option<&str>,
 ) -> Result<diff::DiffOutcome, ChatWorktreeError> {
     let resolved = resolve_worktree(store, sb, user_id, session_id, expected_sandbox).await?;
-    let base = match base {
-        Some(b) => Some(b.to_string()),
-        None => {
-            if let Some(stored) = resolved.binding.base.as_deref() {
-                Some(stored.to_string())
-            } else {
-                let main_head = worktree::git_wt(&resolved.repo_dir, &["rev-parse", "HEAD"])
-                    .await
-                    .map_err(ChatWorktreeError::Internal)?;
-                let mb = worktree::git_wt(&resolved.wt, &["merge-base", "HEAD", main_head.trim()])
-                    .await
-                    .map_err(ChatWorktreeError::Internal)?;
-                Some(mb.trim().to_string())
-            }
-        }
-    };
+    let base = resolve_diff_base(&resolved, base).await?;
 
     diff::diff_for_dir(
         &resolved.wt,
         &resolved.binding.dest,
-        base.as_deref(),
+        Some(&base),
         None,
         format,
     )

@@ -72,6 +72,20 @@ const AppSidebar = {
       chatsOpen.value = !chatsOpen.value;
     }
 
+    // Tasks sub-navigation (Blueprints): collapsed by default, the
+    // caret on the Tasks button toggles it, choice persisted.
+    const tasksSubOpenRaw = useLocalStorage("nagent.sidebar.tasksSubOpen", "0");
+    const tasksSubOpen = computed({
+      get: () => tasksSubOpenRaw.value === "1",
+      set: (v) => {
+        tasksSubOpenRaw.value = v ? "1" : "0";
+      },
+    });
+
+    function toggleTasksSub() {
+      tasksSubOpen.value = !tasksSubOpen.value;
+    }
+
     const snap = getSessionListSnapshot();
     const sessions = ref(
       snap && Array.isArray(snap.sessions) ? snap.sessions : sortedSessions(loadSessions()),
@@ -305,6 +319,8 @@ const AppSidebar = {
       toggle,
       chatsOpen,
       toggleChats,
+      tasksSubOpen,
+      toggleTasksSub,
       currentMode,
       sessions,
       sessionSearch,

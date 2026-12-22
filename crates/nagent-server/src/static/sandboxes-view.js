@@ -4,6 +4,7 @@ import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 import { isWired, markWired } from "/static/wired.js";
 import { mode } from "/static/mode.js";
 import { router } from "/static/router.js";
+import { SandboxExplorer } from "/static/sandbox-explorer.js";
 
 const LIST_PATH = "/api/sandboxes";
 const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
@@ -567,6 +568,13 @@ function renderRepos(tbody, sb, repos) {
     tr.appendChild(sizeTd);
     const actionsTd = document.createElement("td");
     actionsTd.className = "sandbox-actions-cell";
+    const exploreBtn = document.createElement("button");
+    exploreBtn.type = "button";
+    exploreBtn.className = "ghost";
+    exploreBtn.textContent = "Explore";
+    exploreBtn.title = "Browse files with diff badges";
+    exploreBtn.addEventListener("click", () => openExplorerDrawer(sb, r));
+    actionsTd.appendChild(exploreBtn);
     const diffBtn = document.createElement("button");
     diffBtn.type = "button";
     diffBtn.className = "ghost";
@@ -951,6 +959,29 @@ function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitU
       body.appendChild(p);
     });
 }
+
+function openExplorerDrawer(sb, repo) {
+  const { body } = makeDrawer(
+    `Explore: ${repo.dest}`,
+    `${repo.branch || "HEAD"} @ ${repo.commit || "—"}`,
+    { wide: true, bodyClass: "sandbox-explorer-drawer-body" },
+  );
+  body.style.padding = "0";
+  body.style.overflow = "hidden";
+  const explorer = new SandboxExplorer(body, {
+    baseUrl: `${reposPath(sb.id)}/${encodeURIComponent(repo.dest)}`,
+    onOpenInChat: (path) => {
+      const input = document.getElementById("chat-input");
+      if (input) {
+        input.value = `@file:${path} ` + input.value;
+        input.focus();
+      }
+      closeActiveDrawer();
+      document.getElementById("mode-discussion-btn")?.click();
+    },
+  });
+    explorer.load();
+  }
 
 function openCheckpointsDrawer(sb, w) {
   const label = (w.title && String(w.title).trim()) || String(w.session_id || "").slice(0, 8);
@@ -1542,25 +1573,42 @@ async function refreshWorktreeIcon(sid) {
   if (!btn) return;
   btn.hidden = true;
   btn.title = "";
-  if (!enabled || !sid) return;
+  if (!enabled || !sid) {
+    notifyExplorerWorktree(false, sid);
+    return;
+  }
   const sandboxId = selectedId || await currentSandboxIdForSend();
-  if (!sandboxId) return;
+  if (!sandboxId) {
+    notifyExplorerWorktree(false, sid);
+    return;
+  }
+  let hasWorktree = false;
   try {
     const body = await apiFetch(chatWorktreesPath(sandboxId), "GET");
     const list = (body && body.data) || [];
     const w = list.find((entry) => entry.session_id === sid);
-    if (!w) return;
-    const parts = [
-      w.branch || "worktree",
-      w.dest && `repo ${w.dest}`,
-      w.head,
-      w.dirty ? "dirty" : "",
-      w.path,
-    ].filter(Boolean);
-    btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
-    btn.hidden = false;
+    hasWorktree = Boolean(w);
+    if (w) {
+      const parts = [
+        w.branch || "worktree",
+        w.dest && `repo ${w.dest}`,
+        w.head,
+        w.dirty ? "dirty" : "",
+        w.path,
+      ].filter(Boolean);
+      btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
+      btn.hidden = false;
+    }
   } catch (_e) {
   }
+  notifyExplorerWorktree(hasWorktree, sid);
+}
+
+/// Hand the worktree state to the chat side panel (chat-explorer-panel.js):
+/// the first time a session's worktree is seen active, the explorer
+/// panel auto-opens once so the project tree is immediately visible.
+function notifyExplorerWorktree(hasWorktree, sid) {
+  window.nagentChatExplorer?.notifyWorktreeState({ hasWorktree, sid });
 }
 
 async function openChatWorktreeDiff() {

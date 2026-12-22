@@ -25,6 +25,7 @@ pub mod project_map;
 pub mod pull;
 pub mod routes;
 pub mod rules;
+pub mod tree;
 pub mod worktree;
 
 use std::path::{Path, PathBuf};

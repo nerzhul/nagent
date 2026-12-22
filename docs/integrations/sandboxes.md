@@ -410,6 +410,53 @@ and a scrubbed env (`PATH`/`HOME`), never a remote verb and never a
 credential in argv/env/logs (AGENTS.md §6). The UI HTML-escapes every
 line; the JSON API returns raw text.
 
+## Worktree explorer (plan 1797927782729)
+
+Each cloned repo and chat-session worktree exposes a VS Code-like file
+explorer: lazy-loaded tree, per-file diff badges (`+X -Y`), git status
+indicators, file content viewer with syntax highlighting + diff gutter.
+
+Routes (all read-only, auth + ownership-checked; cross-user → 404):
+
+- `GET /api/sandboxes/:id/repos/:dest/tree?path=<rel>` — one directory
+  level. `{path, entries: [{name, path, kind, size_bytes?}], truncated}`.
+  Dirs first, then files, each alphabetical. `.git` + binary skipped.
+  Cap: 1000 entries/level.
+- `GET /api/sandboxes/:id/repos/:dest/file?path=<rel>` — one text file.
+  `{path, content, truncated, total_lines, size_bytes}`. Binary refused.
+  Cap: 256 KiB / 10 000 lines.
+- `GET /api/sandboxes/:id/repos/:dest/status` — `git status --porcelain=v1`
+  parsed. `{data: [{path, status}]}` (2-char XY code).
+- `GET /api/sandboxes/:id/repos/:dest/numstat?base=<ref>` — lightweight
+  diff stats without hunks, same base resolution as the diff endpoint
+  above. `{files: [{path, added, deleted, status}], stats, truncated}`.
+
+Same four endpoints for chat worktrees under
+`/api/sandboxes/:id/chat-worktrees/:session_id/{tree,file,status,numstat}`
+(their numstat base defaults to the binding's creation commit, else the
+merge-base with the clone HEAD — the same rule as the worktree diff).
+
+Confinement: same as `local_*` tools — lexical validation, symlink
+refusal, canonical confinement. Git: read-only verbs only, scrubbed env,
+no credential (AGENTS.md §6).
+
+Frontend: `static/sandbox-explorer.js` (reusable), integrated in
+Sandboxes tab (modal drawer) + chat view (side panel `#chat-explorer`,
+left of the chat column). The tree is a real tree — directories expand
+inline (lazy-fetch per level, VS Code-style, no back navigation). The
+chat side panel mirrors the current chat: it shows the session's
+worktree when one is attached and closes when the session has none; it
+re-syncs on chat switch, on worktree tool activity and on the Sandboxes
+tab's worktree notifications. Files open in a dedicated column
+(`#chat-file`) between the tree and the chat — the chat column is
+pushed right while it animates open — and the discussion view is
+viewport-height, so messages and the side columns scroll internally
+instead of stretching with the page. Neither surface has a manual
+refresh button and neither polls: the chat panel re-pulls only on real
+activity — tool writes (`nagent:tool-done`, debounced), round end
+(`chat-stream-state`), return to the chat view, worktree changes and
+chat switches — so an idle chat costs nothing.
+
 ## Project maps per clone (plan 1797854520000 phase 2, H2)
 
 Each clone (or any subdir) of a sandbox gets a **detected project

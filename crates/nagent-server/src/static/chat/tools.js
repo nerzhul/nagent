@@ -570,6 +570,12 @@ export function resolveToolBubble(
   sessionId,
   { id, name, ok, summary, content, needs_approval, prompt, decision = null, duration_ms = null },
 ) {
+  // One event per resolved tool result: listeners that mirror agent
+  // activity (the chat worktree explorer) refresh on real writes
+  // instead of polling.
+  document.dispatchEvent(new CustomEvent("nagent:tool-done", {
+    detail: { name, ok: ok === true },
+  }));
   const entries = id
     ? messagesEl().querySelectorAll(`[data-tool-id="${CSS.escape(id)}"]`)
     : [];

@@ -10,6 +10,10 @@
 //! - `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/diff` —
 //!   read-only diff of a chat-session worktree against its creation
 //!   commit (JSON hunks or `application/x-patch`)
+//! - `GET /api/sandboxes/{id}/repos/{dest}/{tree,file,status,numstat}`
+//!   — read-only worktree explorer surface (plan 1797927782729); the
+//!   same four endpoints exist under
+//!   `/api/sandboxes/{id}/chat-worktrees/{session_id}/`
 //! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/sync` —
 //!   fetch + rebase a chat-session worktree onto the fresh upstream;
 //!   a conflict leaves the rebase stopped for the chat session to fix
@@ -652,6 +656,17 @@ pub struct DiffQuery {
     pub format: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TreeQuery {
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileQuery {
+    pub path: String,
+}
+
 /// Shared response builder for the diff endpoints (sandbox + run):
 /// JSON body or `application/x-patch` attachment.
 pub fn diff_outcome_response(outcome: super::diff::DiffOutcome) -> Result<Response, AuthError> {
@@ -710,6 +725,128 @@ pub async fn repo_diff_handler(
     .await
     .map_err(AuthError::BadRequest)?;
     diff_outcome_response(outcome)
+}
+
+/// `GET /api/sandboxes/{id}/repos/{dest}/tree?path=<rel>` — one
+/// directory level of a cloned repo (worktree explorer, plan
+/// 1797927782729): dirs first, then files, alphabetical. Read-only,
+/// ownership-checked, confined under the repo dir.
+pub async fn repo_tree_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+    axum::extract::Query(q): axum::extract::Query<TreeQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let git_canon = git_dir_of(&resolved.root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let rel = q.path.unwrap_or_default();
+    let result = tokio::task::spawn_blocking(move || super::tree::list_directory(&repo_dir, &rel))
+        .await
+        .map_err(|e| AuthError::Internal(format!("tree join error: {e}")))?
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/repos/{dest}/file?path=<rel>` — read one
+/// text file of a cloned repo (binary extensions refused, size and
+/// line caps applied).
+pub async fn repo_file_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+    axum::extract::Query(q): axum::extract::Query<FileQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let git_canon = git_dir_of(&resolved.root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let rel = q.path.clone();
+    let result =
+        tokio::task::spawn_blocking(move || super::tree::read_file_content(&repo_dir, &rel))
+            .await
+            .map_err(|e| AuthError::Internal(format!("file join error: {e}")))?
+            .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/repos/{dest}/status` — `git status
+/// --porcelain=v1` of one cloned repo, parsed into `{path, status}`
+/// entries (2-char XY code).
+pub async fn repo_status_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let git_canon = git_dir_of(&resolved.root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let entries = super::tree::git_status(&repo_dir)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(json!({ "data": entries })).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/repos/{dest}/numstat?base=<ref>` —
+/// lightweight per-file diff stats (no hunks) for the explorer's
+/// `+X -Y` badges. Same base resolution as the diff endpoint.
+pub async fn repo_numstat_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let git_canon = git_dir_of(&resolved.root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let repos = clone::list_repos(&git_canon).await;
+    let info = repos.iter().find(|r| r.dest == path.dest);
+    let base = super::diff::resolve_base(
+        &repo_dir,
+        q.base.as_deref(),
+        info.and_then(|r| r.commit.as_deref()),
+    )
+    .await
+    .map_err(AuthError::BadRequest)?;
+    let result = super::tree::git_numstat(&repo_dir, &base)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1053,6 +1190,109 @@ pub async fn chat_worktree_diff_handler(
     diff_outcome_response(outcome)
 }
 
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/tree?path=<rel>`
+/// — one directory level of a chat-session worktree (explorer, plan
+/// 1797927782729).
+pub async fn chat_worktree_tree_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+    axum::extract::Query(q): axum::extract::Query<TreeQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    let wt = resolved.wt.clone();
+    let rel = q.path.unwrap_or_default();
+    let result = tokio::task::spawn_blocking(move || super::tree::list_directory(&wt, &rel))
+        .await
+        .map_err(|e| AuthError::Internal(format!("tree join error: {e}")))?
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/file?path=<rel>`
+/// — read one text file of a chat-session worktree.
+pub async fn chat_worktree_file_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+    axum::extract::Query(q): axum::extract::Query<FileQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    let wt = resolved.wt.clone();
+    let rel = q.path.clone();
+    let result = tokio::task::spawn_blocking(move || super::tree::read_file_content(&wt, &rel))
+        .await
+        .map_err(|e| AuthError::Internal(format!("file join error: {e}")))?
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/status` —
+/// `git status --porcelain=v1` of a chat-session worktree.
+pub async fn chat_worktree_status_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    let entries = super::tree::git_status(&resolved.wt)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(json!({ "data": entries })).into_response())
+}
+
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/numstat?base=<ref>`
+/// — lightweight per-file diff stats of a chat-session worktree, same
+/// base resolution as the worktree diff endpoint.
+pub async fn chat_worktree_numstat_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    let base = super::chat_worktree::resolve_diff_base(&resolved, q.base.as_deref())
+        .await
+        .map_err(|e| chat_worktree_err(&e))?;
+    super::diff::validate_base(&base).map_err(AuthError::BadRequest)?;
+    let result = super::tree::git_numstat(&resolved.wt, &base)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    Ok(Json(result).into_response())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SyncBody {
     #[serde(default)]
@@ -1338,6 +1578,22 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/sandboxes/{id}/repos/{dest}/diff",
             get(repo_diff_handler),
         )
+        .route(
+            "/api/sandboxes/{id}/repos/{dest}/tree",
+            get(repo_tree_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/repos/{dest}/file",
+            get(repo_file_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/repos/{dest}/status",
+            get(repo_status_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/repos/{dest}/numstat",
+            get(repo_numstat_handler),
+        )
         .route("/api/sandboxes/{id}/repos/{dest}/ci", get(repo_ci_handler))
         .route(
             "/api/sandboxes/{id}/repos/{dest}/pull",
@@ -1368,6 +1624,22 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/diff",
             get(chat_worktree_diff_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/tree",
+            get(chat_worktree_tree_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/file",
+            get(chat_worktree_file_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/status",
+            get(chat_worktree_status_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/numstat",
+            get(chat_worktree_numstat_handler),
         )
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/sync",
