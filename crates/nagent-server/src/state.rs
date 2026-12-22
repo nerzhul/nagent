@@ -347,6 +347,9 @@ pub struct ChatMessagesState {
     /// plan P1-8, phase 4): `GET /v1/chat/session/{sid}/todos` reads
     /// it for the chat todo strip and the inline checklist cards.
     pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
+    /// Chat-sessions handle (S4): the cross-session message search
+    /// joins session titles onto its matches through it.
+    pub sessions: crate::chat::sessions::ChatSessions,
 }
 
 /// Top-level shared application state injected into every axum

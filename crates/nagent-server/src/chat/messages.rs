@@ -381,6 +381,69 @@ pub async fn list_handler(
     Ok(Json(serde_json::json!({ "data": out })).into_response())
 }
 
+/// Query parameters of `GET /v1/chat/search/messages` (S4).
+#[derive(Debug, Deserialize)]
+pub struct SearchMessagesQuery {
+    /// Case-insensitive content filter (`LIKE %q%`). Required;
+    /// empty / whitespace-only → 400.
+    pub q: String,
+}
+
+/// `GET /v1/chat/search/messages?q=...` — cross-session message
+/// content search (S4). Searches `chat_messages.content` across ALL
+/// the caller's sessions. Returns matches with the parent session's
+/// title joined in, newest first, capped at 50. The `user_id` scope
+/// on `chat_messages` is the only ownership gate — a foreign user's
+/// messages are invisible (empty result, never an error).
+pub async fn search_all_handler(
+    State(state): State<crate::ChatMessagesState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    axum::extract::Query(query): axum::extract::Query<SearchMessagesQuery>,
+) -> Result<Response, RouteError> {
+    let q = query.q.trim();
+    if q.is_empty() {
+        return Err(RouteError::BadRequest("q must not be empty".into()));
+    }
+    let q: String = q.chars().take(200).collect();
+    let scoped = state.messages.for_user(user.id);
+    let messages = scoped.search_all_sessions(&q, 50).await?;
+
+    // Join session titles for display: one list call covers every
+    // matched session. Untitled sessions degrade to "New chat"
+    // rather than failing the whole search.
+    let summaries = state
+        .sessions
+        .for_user(user.id)
+        .list_filtered(500, None, true)
+        .await?;
+    let mut titles: std::collections::HashMap<Uuid, String> = std::collections::HashMap::new();
+    for row in summaries {
+        let title = if row.title.trim().is_empty() {
+            "New chat".to_string()
+        } else {
+            row.title
+        };
+        titles.insert(row.id, title);
+    }
+
+    let data: Vec<serde_json::Value> = messages
+        .iter()
+        .map(|m| {
+            let snippet: String = m.content.chars().take(200).collect();
+            serde_json::json!({
+                "id": m.id.to_string(),
+                "session_id": m.session_id.to_string(),
+                "session_title": titles.get(&m.session_id).cloned().unwrap_or_else(|| "New chat".into()),
+                "role": m.role,
+                "snippet": snippet,
+                "ts": m.ts.to_rfc3339(),
+            })
+        })
+        .collect();
+
+    Ok(Json(serde_json::json!({ "data": data, "count": data.len() })).into_response())
+}
+
 /// `GET /v1/chat/session/{sid}/todos` — the session's current
 /// `todo_write` checklist: the in-memory store snapshot that hydrates the chat todo
 /// strip and the inline checklist cards. An empty store (server

@@ -435,12 +435,13 @@ impl AppStateBuilder {
             (Some(sessions), Some(store)) => Some(crate::state::ChatMessagesState {
                 messages: crate::chat::messages::ChatMessages::new(
                     store.admin().chat_messages,
-                    sessions,
+                    sessions.clone(),
                 ),
                 tool_events: store.admin().chat_tool_events,
                 compactions: store.admin().chat_compactions,
                 blocks: store.admin().chat_message_blocks,
                 todo_store: self.todo_store.clone(),
+                sessions,
             }),
             _ => None,
         };

@@ -130,6 +130,19 @@
             </button>
           </li>
         </ul>
+        <div class="sidebar-message-matches" v-if="messageMatches.length > 0">
+          <p class="sidebar-message-matches-heading">Messages</p>
+          <ul class="sidebar-message-matches-list" role="list">
+            <li v-for="m in messageMatches" :key="m.id" class="sidebar-message-match">
+              <button type="button" class="sidebar-message-match-btn"
+                      :title="m.snippet"
+                      @click="onMessageMatchClick(m)">
+                <span class="sidebar-message-match-session">{{ m.session_title }}</span>
+                <span class="sidebar-message-match-snippet">{{ m.snippet }}</span>
+              </button>
+            </li>
+          </ul>
+        </div>
         <div class="sidebar-archived" v-if="archivedSessions.length > 0">
           <button type="button" class="sidebar-archived-toggle" @click="toggleArchived"
                   :aria-expanded="archivedOpen ? 'true' : 'false'">
@@ -484,6 +497,17 @@
     </div>
       </span>
 
+      <button id="chat-timeline-toggle" type="button" class="chat-icon-btn"
+              aria-label="Timeline view" title="Toggle timeline view"
+              aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M4 6h2v2H4V6zm4 0h12v2H8V6zM4 11h2v2H4v-2zm4 0h12v2H8v-2zm-4 5h2v2H4v-2zm4 0h12v2H8v-2z"/>
+          <circle cx="19" cy="7" r="1.5" fill="currentColor"/>
+          <circle cx="19" cy="12" r="1.5" fill="currentColor"/>
+          <circle cx="19" cy="17" r="1.5" fill="currentColor"/>
+        </svg>
+      </button>
+
       <button id="chat-filter-toggle" type="button" class="chat-icon-btn"
               aria-label="Filter messages" title="Filter this conversation — /"
               aria-controls="chat-filter-bar" aria-expanded="false">
@@ -708,6 +732,7 @@
         <canvas id="voice-graph-discussion-canvas"></canvas>
       </section>
     </div>
+    <div id="chat-timeline" class="chat-timeline" hidden aria-live="off"></div>
 
     <ul id="chat-attach-chips" class="chat-attach-chips" hidden>
       <li v-for="slot in slots" :key="slot.uid" class="chat-attach-chip"
@@ -725,6 +750,7 @@
       </li>
     </ul>
     <form id="chat-form">
+      <div id="chat-suggestions" class="chat-suggestions" hidden></div>
       <textarea id="chat-input" rows="1"
                 placeholder="Message… (Enter to send, @ to mention, Ctrl+Enter for newline)"
                 title="Enter sends the message. @ opens the mention menu (file, folder, url, diff, doc). Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
@@ -2029,6 +2055,12 @@
                 @click="selectTab('approvals')">{{ $t('settings.audit.tabApprovals') }}</button>
       </div>
 
+      <div class="audit-export-row">
+        <button id="audit-export-btn" type="button" class="ghost"
+                @click="exportAudit"
+                title="Download the current audit tab as CSV">Export CSV</button>
+      </div>
+
       <div v-if="banner" class="settings-integrations-banner">{{ banner }}</div>
       <p v-else-if="!authed" class="settings-integrations-empty">Sign in to view your audit trail.</p>
 
@@ -2510,6 +2542,7 @@
   <script type="module" src="/static/welcome-view.js"></script>
   <script type="module" src="/static/welcome.js"></script>
   <script type="module" src="/static/chat-composer-view.js"></script>
+  <script type="module" src="/static/chat-suggestions.js"></script>
   <script type="module" src="/static/chat/todo-strip.js"></script>
   <script type="module" src="/static/chat/specs.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
@@ -2532,6 +2565,7 @@
   <script type="module" src="/static/chat-chrome-view.js"></script>
   <script type="module" src="/static/chat-settings-sheet.js"></script>
   <script type="module" src="/static/chat-messages-view.js"></script>
+  <script type="module" src="/static/chat-timeline.js"></script>
   <script type="module" src="/static/chat/filter-bar.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>

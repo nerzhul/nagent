@@ -405,12 +405,13 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         (Some(store), Some(sessions)) => Some(ChatMessagesState {
             messages: crate::chat::messages::ChatMessages::new(
                 store.admin().chat_messages,
-                sessions.sessions,
+                sessions.sessions.clone(),
             ),
             tool_events: store.admin().chat_tool_events,
             compactions: store.admin().chat_compactions,
             blocks: store.admin().chat_message_blocks,
             todo_store: Some(todo_store.clone()),
+            sessions: sessions.sessions,
         }),
         _ => None,
     };

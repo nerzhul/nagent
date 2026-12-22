@@ -175,6 +175,23 @@ impl ScopedChatMessages {
         }
     }
 
+    /// Cross-session content search (S4): case-insensitive `LIKE %q%`
+    /// over `content` across ALL the caller's sessions, newest matches
+    /// first, capped at `limit`. Returns full [`MessageRecord`]s so the
+    /// route layer can join against session titles. The `user_id` scope
+    /// is the only ownership gate — no session-binding check needed
+    /// since every row already carries `user_id`.
+    pub async fn search_all_sessions(
+        &self,
+        q: &str,
+        limit: i64,
+    ) -> Result<Vec<MessageRecord>, MessageError> {
+        match &self.inner {
+            ChatMessages::Sqlite(s) => s.search_all_sessions(self.user_id, q, limit).await,
+            ChatMessages::Postgres(s) => s.search_all_sessions(self.user_id, q, limit).await,
+        }
+    }
+
     /// Fetch a single message by id. Returns `NotFound` if the
     /// row does not exist OR is owned by a different user — the
     /// route layer maps both to 403/404, never 200, so a probing
@@ -414,6 +431,29 @@ pub(crate) mod sqlite {
             )
             .bind(user_id.to_string())
             .bind(session_id.to_string())
+            .bind(format!(
+                "%{}%",
+                crate::chat_sessions::escape_like(q.trim())
+            ))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter().map(row_to_record).collect()
+        }
+
+        pub async fn search_all_sessions(
+            &self,
+            user_id: Uuid,
+            q: &str,
+            limit: i64,
+        ) -> Result<Vec<MessageRecord>, MessageError> {
+            let rows = sqlx::query(
+                "SELECT id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version \
+                 FROM chat_messages \
+                 WHERE user_id = ?1 AND LOWER(content) LIKE ?2 ESCAPE '\\' \
+                 ORDER BY ts DESC LIMIT ?3",
+            )
+            .bind(user_id.to_string())
             .bind(format!(
                 "%{}%",
                 crate::chat_sessions::escape_like(q.trim())
@@ -731,6 +771,29 @@ pub(crate) mod postgres {
             )
             .bind(user_id)
             .bind(session_id)
+            .bind(format!("%{}%", crate::chat_sessions::escape_like(q.trim())))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter().map(row_to_record).collect()
+        }
+
+        pub async fn search_all_sessions(
+            &self,
+            user_id: Uuid,
+            q: &str,
+            limit: i64,
+        ) -> Result<Vec<MessageRecord>, MessageError> {
+            let rows = sqlx::query(
+                "SELECT id, session_id, \
+                        user_id, role, content, model, reasoning, \
+                        tool_calls, ts, ordinal, version \
+                 FROM chat_messages \
+                 WHERE user_id = $1 \
+                   AND LOWER(content) LIKE $2 ESCAPE '\\' \
+                 ORDER BY ts DESC LIMIT $3",
+            )
+            .bind(user_id)
             .bind(format!("%{}%", crate::chat_sessions::escape_like(q.trim())))
             .bind(limit)
             .fetch_all(&self.pool)

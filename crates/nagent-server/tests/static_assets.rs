@@ -1836,6 +1836,48 @@ async fn sandbox_explorer_renders_deleted_lines_as_rows() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_has_timeline_toggle_and_container() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"chat-timeline-toggle\""),
+        "index.html is missing #chat-timeline-toggle button."
+    );
+    assert!(
+        html.contains("id=\"chat-timeline\""),
+        "index.html is missing #chat-timeline container."
+    );
+    assert!(
+        html.contains("/static/chat-timeline.js"),
+        "index.html does not load /static/chat-timeline.js."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_has_suggestions_container_and_script() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"chat-suggestions\""),
+        "index.html is missing #chat-suggestions container."
+    );
+    assert!(
+        html.contains("/static/chat-suggestions.js"),
+        "index.html does not load /static/chat-suggestions.js."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn index_html_has_blueprint_export_import_buttons() {
     let base = serve_once().await;
     let html = reqwest::get(format!("{base}/"))

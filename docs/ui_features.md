@@ -656,6 +656,25 @@ integration rows and the speech controls all live in right-hand drawers
 (§4.2b) opened from the chat header, so the conversation gets the full
 width instead of losing a fixed 260px rail on every screen.
 
+Plan 1798000000001 adds three Discussion-mode conveniences:
+
+- **Session timeline** (`chat-timeline.js`): the header toggle
+  (`#chat-timeline-toggle`) swaps `#chat-messages` for a condensed
+  one-row-per-event list (user / assistant / tool call, timestamp +
+  icon); clicking a row returns to the full view and scrolls to the
+  message.
+- **Smart composer suggestions** (`chat-suggestions.js`): ghost chips
+  above the input (`#chat-suggestions`) derived from the previous
+  session topic and the configured integrations (GitHub PRs, email
+  inbox); dismissible per browser session.
+- **Cross-session message search** (S4): the sidebar search input also
+  queries `GET /v1/chat/search/messages` and lists content matches
+  (session title + snippet) below the session-title matches; clicking
+  a match switches session and scrolls to the message.
+
+Settings → Audit gains an **Export CSV** button (`#audit-export-btn`)
+that downloads the current audit tab via `GET /api/audit/export`.
+
 ### 4.1 Chat sessions (app sidebar sub-section)
 
 - The session list lives in the app sidebar (`#app-sidebar`), in the

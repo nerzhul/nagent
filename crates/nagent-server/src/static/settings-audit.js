@@ -77,6 +77,36 @@ const AuditSettings = {
       else if (tab === "approvals") loadList("/api/audit/approvals?limit=50", approvals);
     }
 
+    const AUDIT_SOURCE_FOR_TAB = {
+      overview: "auth-events",
+      auth: "auth-events",
+      webhooks: "webhook-events",
+      runs: "runs",
+      approvals: "approvals",
+    };
+
+    async function exportAudit() {
+      const source = AUDIT_SOURCE_FOR_TAB[activeTab.value] || "auth-events";
+      const format = "csv";
+      const url = `/api/audit/export?format=${format}&source=${encodeURIComponent(source)}`;
+      try {
+        const resp = await fetch(url, { credentials: "same-origin" });
+        if (!resp.ok) {
+          banner.value = `Export failed: HTTP ${resp.status}`;
+          return;
+        }
+        const blob = await resp.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `audit-${source}-${new Date().toISOString().slice(0, 10)}.${format}`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        banner.value = "";
+      } catch (e) {
+        banner.value = `Export failed: ${e.message}`;
+      }
+    }
+
     function selectTab(tab) {
       applyTab(tab);
       mode.showSettingsSubtab(tab);
@@ -104,6 +134,7 @@ const AuditSettings = {
       banner,
       loading,
       selectTab,
+      exportAudit,
       formatDateTime,
     };
   },

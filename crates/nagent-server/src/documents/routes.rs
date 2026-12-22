@@ -138,6 +138,10 @@ pub fn build_chat_session_router(
             "/v1/chat/session/{sid}/todos",
             axum::routing::get(crate::chat::messages::todos_handler),
         )
+        .route(
+            "/v1/chat/search/messages",
+            axum::routing::get(crate::chat::messages::search_all_handler),
+        )
         .with_state(chat_messages);
     // One-click compaction flag for the context pill: mounted only
     // when the LLM subsystem is up (the flag lives on `LlmState`).

@@ -102,6 +102,7 @@ const AppSidebar = {
     const SESSION_LIST_CAP = 100;
     const sessionSearch = ref("");
     const serverFiltered = ref(null);
+    const messageMatches = ref([]);
     let searchDebounce = null;
 
     const filteredSessions = computed(() => {
@@ -151,11 +152,30 @@ const AppSidebar = {
       }
     }
 
+    async function searchMessagesOnServer(q) {
+      try {
+        const resp = await fetch(`/v1/chat/search/messages?q=${encodeURIComponent(q)}`);
+        if (!resp.ok) return [];
+        const body = await resp.json();
+        return Array.isArray(body?.data) ? body.data : [];
+      } catch (_e) {
+        return [];
+      }
+    }
+
     function refreshServerFilter() {
       if (searchDebounce) clearTimeout(searchDebounce);
       searchDebounce = setTimeout(() => {
         const q = sessionSearch.value.trim();
-        if (!q || sessions.value.length < SESSION_LIST_CAP) {
+        if (!q) {
+          serverFiltered.value = null;
+          messageMatches.value = [];
+          return;
+        }
+        void searchMessagesOnServer(q).then((rows) => {
+          if (sessionSearch.value.trim() === q) messageMatches.value = rows;
+        });
+        if (sessions.value.length < SESSION_LIST_CAP) {
           serverFiltered.value = null;
           return;
         }
@@ -209,6 +229,26 @@ const AppSidebar = {
 
     function onSwitch(s) {
       document.dispatchEvent(new CustomEvent("nagent:session-switch", { detail: { id: s.id } }));
+    }
+
+    function onMessageMatchClick(m) {
+      document.dispatchEvent(
+        new CustomEvent("nagent:session-switch", { detail: { id: m.session_id } }),
+      );
+      let attempts = 0;
+      const tryScroll = () => {
+        const el = document.querySelector(`[data-message-id="${CSS.escape(m.id)}"]`);
+        if (el) {
+          el.scrollIntoView({ block: "center", behavior: "smooth" });
+          el.classList.add("chat-message--highlight");
+          setTimeout(() => el.classList.remove("chat-message--highlight"), 2000);
+        } else if (attempts < 20) {
+          attempts++;
+          setTimeout(tryScroll, 100);
+        }
+      };
+      setTimeout(tryScroll, 200);
+      sessionSearch.value = "";
     }
 
     function onDelete(s) {
@@ -324,12 +364,14 @@ const AppSidebar = {
       currentMode,
       sessions,
       sessionSearch,
+      messageMatches,
       activeSessions,
       archivedSessions,
       archivedOpen,
       toggleArchived,
       activeSessionId,
       onSwitch,
+      onMessageMatchClick,
       onDelete,
       onArchive,
       onSummarize,
