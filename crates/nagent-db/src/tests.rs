@@ -71,6 +71,137 @@ macro_rules! pg_or_skip {
 }
 
 #[cfg(test)]
+mod totp {
+    use super::*;
+    use crate::{CounterAdvance, NewTotpEnrollment};
+
+    async fn user_with_pending_totp() -> (crate::Db, Uuid) {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("totp@example.com", "TOTP", "local", Some(b"hash"))
+            .await
+            .expect("create user");
+        db.admin()
+            .totp
+            .start_enrollment(NewTotpEnrollment {
+                user_id: user,
+                secret_nonce: vec![1; 12],
+                secret_ciphertext: vec![2; 32],
+            })
+            .await
+            .expect("start enrollment");
+        (db, user)
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn enrollment_activation_and_replay_protection() {
+        let (db, user) = user_with_pending_totp().await;
+        let pending = db.admin().totp.get(user).await.unwrap().unwrap();
+        assert!(!pending.enabled);
+        assert_eq!(pending.last_counter, None);
+
+        assert!(
+            db.admin()
+                .totp
+                .activate(user, 10, vec![[3; 32]])
+                .await
+                .unwrap()
+        );
+        assert!(!db.admin().totp.activate(user, 11, vec![]).await.unwrap());
+        assert!(matches!(
+            db.admin()
+                .totp
+                .start_enrollment(NewTotpEnrollment {
+                    user_id: user,
+                    secret_nonce: vec![4; 12],
+                    secret_ciphertext: vec![5; 32],
+                })
+                .await,
+            Err(crate::Error::Conflict(_))
+        ));
+
+        assert_eq!(
+            db.admin()
+                .totp
+                .advance_counter(user, Some(10), 11)
+                .await
+                .unwrap(),
+            CounterAdvance::Advanced
+        );
+        assert_eq!(
+            db.admin()
+                .totp
+                .advance_counter(user, Some(10), 11)
+                .await
+                .unwrap(),
+            CounterAdvance::Replayed
+        );
+        assert_eq!(
+            db.admin()
+                .totp
+                .advance_counter(user, Some(11), 10)
+                .await
+                .unwrap(),
+            CounterAdvance::Replayed
+        );
+        assert_eq!(
+            db.admin()
+                .totp
+                .get(user)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_counter,
+            Some(11)
+        );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn recovery_codes_are_single_use_and_disable_removes_them() {
+        let (db, user) = user_with_pending_totp().await;
+        let hash = [7; 32];
+        assert!(db.admin().totp.activate(user, 1, vec![hash]).await.unwrap());
+        assert!(
+            db.admin()
+                .totp
+                .consume_recovery_code(user, &hash)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.admin()
+                .totp
+                .consume_recovery_code(user, &hash)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.admin()
+                .totp
+                .consume_recovery_code(user, &[8; 32])
+                .await
+                .unwrap()
+        );
+
+        assert!(db.admin().totp.disable(user).await.unwrap());
+        assert!(db.admin().totp.get(user).await.unwrap().is_none());
+        assert!(!db.admin().totp.disable(user).await.unwrap());
+        assert_eq!(
+            db.admin()
+                .totp
+                .advance_counter(user, Some(1), 2)
+                .await
+                .unwrap(),
+            CounterAdvance::NotEnabled
+        );
+    }
+}
+
+#[cfg(test)]
 mod users {
     use super::*;
 

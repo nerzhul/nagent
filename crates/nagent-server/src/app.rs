@@ -613,6 +613,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             services: services.clone(),
             credential_resolver,
             credentials_key,
+            totp_challenges: Arc::new(crate::auth::totp::TotpChallenges::new()),
             password_semaphore: Arc::new(tokio::sync::Semaphore::new(hash_concurrency)),
         }
     });

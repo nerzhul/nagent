@@ -391,6 +391,7 @@ impl AppStateBuilder {
                     .unwrap_or_else(|| ServiceRegistry::empty().into_arc()),
                 credential_resolver: self.credential_resolver,
                 credentials_key: self.credentials_key.clone(),
+                totp_challenges: Arc::new(crate::auth::totp::TotpChallenges::new()),
                 password_semaphore: Arc::new(tokio::sync::Semaphore::new(hash_concurrency)),
             }
         });

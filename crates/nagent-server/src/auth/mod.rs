@@ -52,6 +52,8 @@ pub mod password;
 pub mod router;
 pub mod routes;
 pub mod session;
+pub mod totp;
+pub mod totp_routes;
 
 pub use crate::state::AuthState;
 pub use error::AuthError;
