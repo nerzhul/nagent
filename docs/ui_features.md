@@ -317,7 +317,10 @@ or `AudioCapture` — only the DOM anchor changes.
   **Unified/Split** toggle in the drawer header switches between the
   unified diff and a side-by-side two-column view (deletions left,
   additions right, context on both sides); split view is a frontend-only
-  transformation of the existing JSON payload (plan 1798000000000). One
+  transformation of the existing JSON payload (plan 1798000000000).
+  Keyboard navigation (N6): `j` / `k` expand and scroll to the next /
+  previous file, `a` toggles every file expanded / collapsed — a hint
+  (`j/k: navigate · a: toggle all`) sits in the drawer header. One
   instance at a time; Escape / scrim / × close it. Replaces the old
   inline diff host inside the detail row.
 - **Session context icons in the chat header** (plan 1797985400000
@@ -434,7 +437,9 @@ feature is on.
   animate, a step drawer lists the execution, and the final
   `output.text` renders as markdown with "copy" / "send as chat
   message". Past runs are listed per blueprint (`GET …/runs`) and
-  re-openable.
+  re-openable. The **Check CI** section shows the run's GitHub Actions
+  conclusion per job, and for failed jobs a collapsible **Log tail**
+  (the `log_excerpt` the CI endpoint already carries; N2).
 
 ### 1.6 Generic select component
 
@@ -675,6 +680,23 @@ Plan 1798000000001 adds three Discussion-mode conveniences:
 Settings → Audit gains an **Export CSV** button (`#audit-export-btn`)
 that downloads the current audit tab via `GET /api/audit/export`.
 
+Plan 1798000000002 (UX comfort bundle) adds four more conveniences:
+
+- **Quick actions on tool cards** (N13): every resolved tool card
+  carries a row of contextual buttons — "Copy error" + "Retry" on
+  failed tools, "Open in GitHub" on `github_*`, "Copy PromQL" on
+  `query_metrics`, "Copy command" on `local_exec` (§4.6.2).
+- **Notification center** (N7): a bell in the sidebar header with an
+  unread-count badge; the panel lists the persisted notifications
+  (§4.2c).
+- **Extended command palette search** (N9): when the Ctrl+K query
+  matches no command, the palette also fetches message-content
+  matches (`GET /v1/chat/search/messages`, session title + snippet,
+  clicking switches session and scrolls to the message) and skill
+  name/description matches, grouped below the command results.
+- **Diff review keyboard navigation** (N6): the sandbox diff drawer
+  supports `j` / `k` / `a` (§1.4b).
+
 ### 4.1 Chat sessions (app sidebar sub-section)
 
 - The session list lives in the app sidebar (`#app-sidebar`), in the
@@ -885,6 +907,23 @@ indistinguishable `cancelled: false`). The subsystem is gated by
 no supervisor runs, the six agents fail closed, and the UI surfaces
 (Reminders view, Notifications settings tab, WebSocket client) stay
 hidden.
+
+**Notification center** (N7, plan 1798000000002): the same two events
+that ride the hub are persisted as rows in the `notifications` table
+(migration `0013`) — the reminders supervisor inserts a `reminder` row
+when it claims a due reminder, and the blueprints `deliver_chat_report`
+inserts a `schedule_report` row after posting the digest (both
+best-effort; a failed insert never blocks the dispatch). The sidebar
+header carries a bell (`#notifications-bell`) with an unread-count
+badge; the panel (`#notifications-panel`, `static/notifications.js`)
+lists the rows unread-first then newest-first (`GET
+/api/notifications`, capped at 100), marks a row read on click (`POST
+/api/notifications/:id/read`, CSRF-checked; a foreign / already-read /
+unknown id is an indistinguishable `ok: false`) and offers **Mark all
+read** (`POST /api/notifications/read-all`). The badge polls every 30s
+and refreshes on every `nagent:activity-changed` event; the bell hides
+itself when the API is unreachable. Cross-user rows are invisible
+(scoped repo, e2e: `tests/notifications_e2e.rs`).
 
 ### 4.2d In-conversation filter (hidden by default)
 
@@ -1459,6 +1498,17 @@ unknown event name.
   `<details>` and a capped result preview (~2 KB / 40 lines) with a
   "Show more" toggle; `content_full` stays server-side
   (`chat_tool_events`) and is never rendered (AGENTS.md §6).
+- **Quick actions (N13 / N3)**: `resolveToolBubble` appends a
+  `.chat-tool-quick-actions` row at the bottom of each resolved card
+  (chat/tools.js `renderQuickActions`, rebuilt on every re-render so
+  the row never duplicates): failed tools get **Copy error** +
+  **Retry** — Retry (N3) pre-fills `#chat-input` with the error
+  excerpt (≤ 500 chars) and the original args as editable JSON, then
+  focuses the composer and switches to Discussion (the args are not
+  persisted server-side, so the composer is the retry surface);
+  `github_*` tools get **Open in GitHub** (owner / repo from the args
+  when present, github.com otherwise), `query_metrics` gets **Copy
+  PromQL**, and `local_exec` gets **Copy command** (joined argv).
 - **Implementation**: the live path mounts the Vue `ToolCard`
   component (vue-components.js) via `mountToolCard` into a
   `.chat-tool-card-host` div that `appendToolBubble`

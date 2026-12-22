@@ -9930,6 +9930,10 @@ select {
 .drawer[data-open="true"] .drawer__scrim {
   opacity: 1;
 }
+.drawer__scrim:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.42);
+  border-color: transparent;
+}
 .drawer__panel {
   position: absolute;
   top: 0;
@@ -11135,3 +11139,26 @@ select {
 .chat-suggestion-chip-close:hover { color: var(--error); }
 
 .audit-export-row { display: flex; justify-content: flex-end; margin: 0.25rem 0; }
+
+.chat-tool-quick-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; padding: 0.3rem 0.5rem; border-top: 1px solid var(--border); margin-top: 0.3rem; }
+.chat-tool-quick-action { font-size: 0.7rem; padding: 0.15rem 0.4rem; }
+
+.bp-run-ci-log { margin-top: 0.3rem; }
+.bp-run-ci-log summary { cursor: pointer; color: var(--accent); font-size: 0.75rem; }
+.bp-run-ci-log-body { margin: 0.3rem 0 0; padding: 0.5rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px; font-family: var(--font-mono); font-size: 0.7rem; line-height: 1.4; max-height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+
+.sandbox-diff-kbd-hint { font-size: 0.7rem; color: var(--fg-mute); white-space: nowrap; }
+
+.notifications-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 320px; background: var(--bg-elev); border-left: 1px solid var(--border); z-index: 1000; display: flex; flex-direction: column; }
+.notifications-panel[hidden] { display: none; }
+#notifications-bell { position: relative; }
+.notifications-panel-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--border); }
+.notifications-panel-head h3 { flex: 1; margin: 0; font-size: 0.9rem; }
+.notifications-list { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0.5rem; }
+.notifications-item { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.5rem; border-radius: 6px; cursor: pointer; font-size: 0.8rem; }
+.notifications-item:hover { background: var(--bg-elev-2); }
+.notifications-item--unread { border-left: 3px solid var(--accent); }
+.notifications-item-title { font-weight: 600; }
+.notifications-item-body { color: var(--fg-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notifications-item-time { font-size: 0.7rem; color: var(--fg-mute); }
+.notifications-empty { color: var(--fg-mute); text-align: center; padding: 1rem; font-size: 0.85rem; }

@@ -2471,18 +2471,18 @@ mod project_memories {
         );
     }
 
-    /// C1 squash: a fresh database applies the baseline + the eleven
-    /// incrementals (versions 1..=12) and ends with no pending work.
+    /// C1 squash: a fresh database applies the baseline + the twelve
+    /// incrementals (versions 1..=13) and ends with no pending work.
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn fresh_db_applies_baseline_and_incrementals() {
         let db = sqlite_db().await;
         let status = db.migration_status().await.expect("status");
         assert!(status.pending.is_empty(), "nothing may stay pending");
-        assert_eq!(status.highest_applied, Some(12));
-        assert_eq!(status.applied.len(), 12);
+        assert_eq!(status.highest_applied, Some(13));
+        assert_eq!(status.applied.len(), 13);
         let versions: Vec<i64> = status.applied.iter().map(|r| r.version).collect();
-        assert_eq!(versions, (1..=12).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=13).collect::<Vec<_>>());
         // The baseline owns the whole pre-squash schema — spot-check
         // a table from the old 0001 and one from the old 0040.
         let tables = db

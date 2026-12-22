@@ -626,6 +626,13 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         .clone()
         .and_then(|store| crate::reminders::build_reminders_state(&cfg.reminders, store));
 
+    // Notification center (N7): the rows are per-user, so the state
+    // needs the auth DB. No config gate — the bell is part of the
+    // shell whenever a user can be identified.
+    let notifications_state = auth_store
+        .clone()
+        .map(|store| crate::notifications::NotificationsState { store });
+
     // the source is built AFTER
     // `credentials_key` so it can share the encryption key with
     // the per-user vault. The `disable_key` sentinel leaves the
@@ -819,6 +826,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         specs: specs_state,
         sandboxes: sandboxes_state,
         reminders: reminders_state,
+        notifications: notifications_state,
         memory_browser: memory_browser_state,
         config: cfg,
     }))

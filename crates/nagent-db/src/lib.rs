@@ -64,6 +64,7 @@ pub mod llm_providers;
 pub mod mcp_servers;
 pub mod memories;
 pub mod migrate;
+pub mod notifications;
 pub mod passkeys;
 pub mod pending_approvals;
 pub mod pool;
@@ -103,13 +104,14 @@ pub use types::{
     GithubCacheRow, LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MemoryUpdateRequest,
     MigrationRow, MigrationStatus, MonitorRow, NewAuthEvent, NewAutomaticDigest, NewBlueprint,
     NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer, NewMemoryRequest,
-    NewMonitor, NewOutboundWebhook, NewPasskeyRecord, NewPendingApproval, NewProjectMemory,
-    NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding,
-    NewWebhookEvent, OutboundWebhookRow, PasskeyRecord, PendingApprovalRow, ProjectMemoryMeta,
-    ProjectMemoryRow, ProjectMemoryUpdateRequest, ProjectSummary, RecentRunRow, RunArtifactRow,
-    RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord,
-    SessionSource, SessionTokenHash, SkillRow, SpecRow, TaskRow, ToolPermissionRow,
-    UserCredentialRow, UserPreferences, WebhookBindingRow, WebhookEventRow,
+    NewMonitor, NewNotification, NewOutboundWebhook, NewPasskeyRecord, NewPendingApproval,
+    NewProjectMemory, NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewSpec, NewTask,
+    NewWebhookBinding, NewWebhookEvent, NotificationRow, OutboundWebhookRow, PasskeyRecord,
+    PendingApprovalRow, ProjectMemoryMeta, ProjectMemoryRow, ProjectMemoryUpdateRequest,
+    ProjectSummary, RecentRunRow, RunArtifactRow, RunEventRow, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow,
+    SpecRow, TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookBindingRow,
+    WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -191,6 +193,7 @@ impl Db {
             project_maps: project_maps::ProjectMaps::new(&self.pool),
             project_memories: project_memories::ProjectMemories::new(&self.pool),
             reminders: reminders::Reminders::new(&self.pool),
+            notifications: notifications::Notifications::new(&self.pool),
             schedules: schedules::Schedules::new(&self.pool),
             pending_approvals: pending_approvals::PendingApprovals::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
@@ -532,6 +535,14 @@ impl UserDb {
         reminders::Reminders::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped notifications (N7 notification center): `list` /
+    /// `unread_count` / `insert` / `mark_read` / `mark_all_read`
+    /// filter by `user_id` automatically, so a route handler cannot
+    /// read or mutate another user's notifications.
+    pub fn notifications(&self) -> notifications::ScopedNotifications {
+        notifications::Notifications::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped schedules:
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
@@ -645,6 +656,9 @@ pub struct AdminDb {
     pub project_maps: project_maps::ProjectMaps,
     pub project_memories: project_memories::ProjectMemories,
     pub reminders: reminders::Reminders,
+    /// Unified notification center (N7): one row per persisted
+    /// notification (`reminder` / `schedule_report` in v1).
+    pub notifications: notifications::Notifications,
     pub schedules: schedules::Schedules,
     pub pending_approvals: pending_approvals::PendingApprovals,
     pub github_cache: github_cache::GithubCache,

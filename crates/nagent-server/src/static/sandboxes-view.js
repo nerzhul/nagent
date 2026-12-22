@@ -646,6 +646,10 @@ function renderDiffBody(host, d, download, commitUrl = null) {
   toggleBtn.title = "Toggle unified / side-by-side diff";
   header.appendChild(toggleBtn);
   header.appendChild(stats);
+  const hint = document.createElement("span");
+  hint.className = "sandbox-diff-kbd-hint";
+  hint.textContent = "j/k: navigate · a: toggle all";
+  header.appendChild(hint);
   const dlBtn = document.createElement("button");
   dlBtn.type = "button";
   dlBtn.className = "ghost";
@@ -888,6 +892,10 @@ function closeActiveDrawer() {
   const state = activeDrawer;
   activeDrawer = null;
   document.removeEventListener("keydown", state.onKeydown, true);
+  if (state.onScroll && state.overlay) {
+    const body = state.overlay.querySelector(".drawer__body");
+    if (body) body.removeEventListener("scroll", state.onScroll);
+  }
   closeDrawerRoot(state.overlay, { remove: true });
 }
 
@@ -935,18 +943,71 @@ function makeDrawer(title, subtitle, opts = {}) {
     : "drawer__body";
   panel.appendChild(body);
 
-  const state = { overlay, onKeydown: null };
+  const state = { overlay, onKeydown: null, onScroll: null };
+  let currentFileIndex = -1;
+  let scrollTimer = null;
+  let programmaticScroll = false;
+
+  function syncCurrentFileIndex() {
+    const files = overlay.querySelectorAll(".sandbox-diff-file");
+    if (!files.length) { currentFileIndex = -1; return; }
+    const paddingTop = parseFloat(getComputedStyle(body).paddingTop) || 0;
+    const threshold = body.getBoundingClientRect().top + paddingTop + 8;
+    currentFileIndex = -1;
+    for (let i = 0; i < files.length; i++) {
+      if (files[i].getBoundingClientRect().top <= threshold) currentFileIndex = i;
+    }
+  }
+
+  const onScroll = () => {
+    if (programmaticScroll) return;
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(syncCurrentFileIndex, 100);
+  };
+
   const onKeydown = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       closeActiveDrawer();
+      return;
+    }
+    const diffFiles = overlay.querySelectorAll(".sandbox-diff-file");
+    if (!diffFiles.length) return;
+    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+
+    if (e.key === "j" || e.key === "k") {
+      e.preventDefault();
+      const files = Array.from(diffFiles);
+      if (currentFileIndex < 0) syncCurrentFileIndex();
+      currentFileIndex = e.key === "j"
+        ? Math.min(currentFileIndex + 1, files.length - 1)
+        : Math.max(currentFileIndex - 1, 0);
+      const target = files[currentFileIndex];
+      if (target) {
+        target.dataset.collapsed = "false";
+        programmaticScroll = true;
+        target.scrollIntoView({ block: "start", behavior: "auto" });
+        setTimeout(() => { programmaticScroll = false; }, 150);
+      }
+    }
+
+    if (e.key === "a") {
+      e.preventDefault();
+      const anyCollapsed = Array.from(diffFiles).some(
+        (f) => f.dataset.collapsed === "true",
+      );
+      for (const f of diffFiles) {
+        f.dataset.collapsed = anyCollapsed ? "false" : "true";
+      }
     }
   };
   state.onKeydown = onKeydown;
+  state.onScroll = onScroll;
   scrim.addEventListener("click", closeActiveDrawer);
   closeBtn.addEventListener("click", closeActiveDrawer);
   document.addEventListener("keydown", onKeydown, true);
+  body.addEventListener("scroll", onScroll, { passive: true });
 
   overlay.appendChild(scrim);
   overlay.appendChild(panel);

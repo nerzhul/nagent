@@ -99,6 +99,20 @@ pub async fn tick_once(state: &RemindersState) -> Result<usize, SupervisorError>
                 .mark_delivered(claimed.id, Utc::now())
                 .await;
         }
+        // N7: persist the notification so the bell keeps a record even
+        // when no browser was connected at fire time. Best-effort: a
+        // failed insert never blocks the dispatch.
+        let _ = state
+            .store
+            .for_user(claimed.user_id)
+            .notifications()
+            .insert(nagent_db::types::NewNotification {
+                kind: "reminder".to_string(),
+                title: "Reminder".to_string(),
+                body: claimed.message.clone(),
+                source_id: Some(claimed.id.to_string()),
+            })
+            .await;
         dispatched += 1;
     }
 

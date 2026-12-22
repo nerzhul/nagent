@@ -81,6 +81,7 @@ pub mod mcp;
 pub mod memories;
 pub mod memory_browser;
 pub mod monitors;
+pub mod notifications;
 pub mod oauth;
 pub mod observability;
 pub mod probe;

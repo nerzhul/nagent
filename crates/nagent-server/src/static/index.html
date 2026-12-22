@@ -61,6 +61,15 @@
         </svg>
       </div>
       <h1>nagent</h1>
+      <button id="notifications-bell" type="button" class="chat-icon-btn"
+              aria-label="Notifications" title="Notifications"
+              aria-expanded="false" aria-controls="notifications-panel"
+              hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+        </svg>
+        <span id="notifications-badge" class="chat-todo-btn-badge" hidden></span>
+      </button>
     </div>
     <p class="subtitle" data-i18n="app.subtitle">Local Whisper transcription and local-model chat.</p>
 
@@ -300,6 +309,14 @@
       </p>
     </div>
   </aside>
+  <div id="notifications-panel" class="notifications-panel" hidden>
+    <header class="notifications-panel-head">
+      <h3>Notifications</h3>
+      <button id="notifications-mark-all" type="button" class="ghost">Mark all read</button>
+      <button id="notifications-close" type="button" class="ghost" aria-label="Close notifications">×</button>
+    </header>
+    <ul id="notifications-list" class="notifications-list"></ul>
+  </div>
   <div id="app-main">
 
   <main id="view-welcome" class="view" hidden>
@@ -1365,7 +1382,14 @@
               </p>
               <a v-if="ci.url" :href="ci.url" target="_blank" rel="noopener">Open CI run</a>
               <ul v-if="ci.jobs.length" class="bp-run-ci-jobs">
-                <li v-for="(j, ji) in ci.jobs" :key="ji"><code>{{ j.name }}</code> — {{ j.conclusion }}</li>
+                <li v-for="(j, ji) in ci.jobs" :key="ji">
+                  <code>{{ j.name }}</code> — {{ j.conclusion }}
+                  <a v-if="j.url" :href="j.url" target="_blank" rel="noopener">↗</a>
+                  <details v-if="j.log_excerpt" class="bp-run-ci-log">
+                    <summary>Log tail</summary>
+                    <pre class="bp-run-ci-log-body">{{ j.log_excerpt }}</pre>
+                  </details>
+                </li>
               </ul>
             </template>
           </div>
@@ -2560,6 +2584,7 @@
   <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/settings-notifications.js"></script>
   <script type="module" src="/static/chat/activity.js"></script>
+  <script type="module" src="/static/notifications.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>
   <script type="module" src="/static/settings-audit.js"></script>
   <script type="module" src="/static/chat-chrome-view.js"></script>

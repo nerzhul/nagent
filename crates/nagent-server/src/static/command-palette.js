@@ -118,6 +118,71 @@ async function remoteCommands() {
   return cmds;
 }
 
+let searchResults = [];
+let searchTimer = null;
+
+async function searchEverything(q) {
+  if (!q || q.length < 3) {
+    searchResults = [];
+    return;
+  }
+  const results = [];
+  // N9: message content search through the S4 cross-session endpoint.
+  try {
+    const resp = await fetch(`/v1/chat/search/messages?q=${encodeURIComponent(q)}`, {
+      credentials: "same-origin",
+    });
+    if (resp.ok) {
+      const body = await resp.json();
+      for (const m of (body.data || []).slice(0, 10)) {
+        results.push({
+          group: "Messages",
+          title: `${m.session_title}: ${m.snippet.slice(0, 60)}`,
+          keywords: `message search ${m.snippet}`,
+          run: () => {
+            document.dispatchEvent(
+              new CustomEvent("nagent:session-switch", { detail: { id: m.session_id } }),
+            );
+            setTimeout(() => {
+              const el = document.querySelector(`[data-message-id="${m.id}"]`);
+              if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+            }, 300);
+          },
+        });
+      }
+    }
+  } catch (_e) {}
+  // N9: skill matches (name / description substring).
+  try {
+    const resp = await fetch("/api/skills", { credentials: "same-origin" });
+    if (resp.ok) {
+      const body = await resp.json();
+      const ql = q.toLowerCase();
+      for (const s of (body.data || [])) {
+        if ((s.name || "").toLowerCase().includes(ql)
+            || (s.description || "").toLowerCase().includes(ql)) {
+          results.push({
+            group: "Skills",
+            title: s.name,
+            keywords: `skill ${s.description || ""}`,
+            run: () => router.go("settings", "skills"),
+          });
+        }
+      }
+    }
+  } catch (_e) {}
+  searchResults = results;
+}
+
+function scheduleSearch(q) {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchEverything(q).then(() => {
+      if (isOpen()) render();
+    });
+  }, 200);
+}
+
 function paint() {
   const { list } = els();
   if (!list) return;
@@ -138,6 +203,9 @@ function render() {
     ? commands
     : commands.filter((c) =>
         `${c.group} ${c.title} ${c.keywords}`.toLowerCase().includes(q));
+  if (q && q.length >= 3) {
+    filtered = filtered.concat(searchResults);
+  }
   if (activeIndex >= filtered.length) activeIndex = Math.max(0, filtered.length - 1);
   list.textContent = "";
   if (!filtered.length) {
@@ -196,6 +264,7 @@ function open() {
     input.focus();
   }
   commands = baseCommands();
+  searchResults = [];
   activeIndex = 0;
   render();
   remoteCommands().then((cmds) => {
@@ -220,6 +289,7 @@ function wire() {
     input.addEventListener("input", () => {
       activeIndex = 0;
       render();
+      scheduleSearch(input.value.trim());
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") {

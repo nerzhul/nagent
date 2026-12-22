@@ -1216,6 +1216,17 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
     match scoped.chat_messages().append(session_id, msg).await {
         Ok(_) => {
             record_audit(rep.store, rep.user_id, "schedule_report_posted");
+            // N7: persist the notification for the bell center before
+            // the broadcast below moves `body` into the event.
+            let _ = scoped
+                .notifications()
+                .insert(nagent_db::types::NewNotification {
+                    kind: "schedule_report".to_string(),
+                    title: format!("Scheduled run: {task_name}"),
+                    body: body.chars().take(300).collect(),
+                    source_id: Some(rep.run_id.to_string()),
+                })
+                .await;
             // L2 daily brief:
             // push the report to connected browsers. The chat message
             // appended above is the durable copy (visible on the next

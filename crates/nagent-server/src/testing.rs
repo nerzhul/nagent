@@ -508,6 +508,11 @@ impl AppStateBuilder {
             blueprints,
             sandboxes,
             reminders,
+            // N7 notification center: same DB-only wiring as app.rs.
+            notifications: self
+                .auth_store
+                .clone()
+                .map(|store| crate::notifications::NotificationsState { store }),
             // X5 memory browser: same DB + key wiring as app.rs.
             memory_browser: self.auth_store.clone().map(|store| {
                 crate::memory_browser::MemoryBrowserState {

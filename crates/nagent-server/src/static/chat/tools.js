@@ -566,6 +566,98 @@ function toolEntryState({ ok, needs_approval, prompt, decision }) {
   return ok ? "approved" : "errored";
 }
 
+function renderQuickActions(entry, name, ok, content, args) {
+  // resolveToolBubble runs on every re-render of the same entry; drop the
+  // previous row first so the actions never duplicate.
+  const existing = entry.querySelector(".chat-tool-quick-actions");
+  if (existing) existing.remove();
+
+  const actions = [];
+
+  if (!ok && content) {
+    actions.push({
+      label: "Copy error",
+      onClick: () => {
+        navigator.clipboard?.writeText(String(content)).catch(() => {});
+      },
+    });
+    actions.push({
+      label: "Retry",
+      onClick: () => {
+        // N3: the original args are not persisted server-side, so the
+        // retry path reuses the composer — the prompt carries the failure
+        // and the args as editable JSON and the user sends it as a message.
+        const prompt =
+          `The tool call \`${name}\` failed with error:\n\`\`\`\n` +
+          `${String(content).slice(0, 500)}\n\`\`\`\n\n` +
+          `Please retry \`${name}\` with these args (edit if needed):\n` +
+          `\`\`\`json\n${JSON.stringify(args ?? {}, null, 2)}\n\`\`\``;
+        const input = document.getElementById("chat-input");
+        if (input) {
+          input.value = prompt;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+          document.getElementById("mode-discussion-btn")?.click();
+        }
+      },
+    });
+  }
+
+  if (name.startsWith("github_")) {
+    actions.push({
+      label: "Open in GitHub",
+      onClick: () => {
+        const owner = args?.owner || "";
+        const repo = args?.repo || "";
+        window.open(
+          owner && repo
+            ? `https://github.com/${owner}/${repo}`
+            : "https://github.com",
+          "_blank",
+          "noopener",
+        );
+      },
+    });
+  }
+
+  if (name === "query_metrics") {
+    actions.push({
+      label: "Copy PromQL",
+      onClick: () => {
+        const query = args?.query || args?.promql || "";
+        if (query) navigator.clipboard?.writeText(String(query)).catch(() => {});
+      },
+    });
+  }
+
+  if (name === "local_exec") {
+    actions.push({
+      label: "Copy command",
+      onClick: () => {
+        const argv = Array.isArray(args?.argv) ? args.argv.join(" ") : "";
+        if (argv) navigator.clipboard?.writeText(argv).catch(() => {});
+      },
+    });
+  }
+
+  if (!actions.length) return;
+
+  const row = document.createElement("div");
+  row.className = "chat-tool-quick-actions";
+  for (const a of actions) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ghost chat-tool-quick-action";
+    btn.textContent = a.label;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      a.onClick();
+    });
+    row.appendChild(btn);
+  }
+  entry.appendChild(row);
+}
+
 export function resolveToolBubble(
   sessionId,
   { id, name, ok, summary, content, needs_approval, prompt, decision = null, duration_ms = null },
@@ -589,11 +681,13 @@ export function resolveToolBubble(
       view.update({
         args: args ?? {},
         state: nextState,
-        caption: describeTool(name, args, summary),
+        caption: describeTool(name, args),
         result: String(content ?? ""),
         duration: Number.isFinite(duration_ms) ? formatToolDuration(duration_ms) : null,
       });
     }
+
+    renderQuickActions(entry, name, ok, content, args);
 
     if (ok === true && name === "web_fetch") {
       const citation = webFetchCitation(args, content);

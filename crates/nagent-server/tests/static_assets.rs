@@ -3996,3 +3996,171 @@ async fn chat_js_renders_exec_card_for_local_exec() {
         "style.css is missing the .chat-exec-card rules or the in-bubble override — the exec summary would render unstyled or as a separate widget"
     );
 }
+
+// ---------------------------------------------------------------------
+// UX comfort bundle (plan 1798000000002): N13 quick actions, N3 retry,
+// N2 CI log tail, N6 diff keyboard nav, N7 notification center, N9
+// extended command-palette search. Substring-level guards so a future
+// refactor that drops one of the wirings surfaces as a CI failure.
+// ---------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tools_js_has_quick_actions() {
+    // N13: every resolved tool card carries a row of contextual action
+    // buttons (copy error / retry / open in GitHub / copy PromQL / copy
+    // command). Without `renderQuickActions` the row never renders.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("renderQuickActions"),
+        "tools.js is missing renderQuickActions — N13 quick actions not implemented."
+    );
+    assert!(
+        js.contains("chat-tool-quick-actions"),
+        "tools.js is missing the quick-actions CSS class."
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains("chat-tool-quick-actions"),
+        "style.css is missing .chat-tool-quick-actions rules."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tools_js_has_retry_action() {
+    // N3: errored tool cards carry a Retry action that pre-fills the
+    // composer with the failure + the original args as editable JSON.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("\"Retry\"") || js.contains("'Retry'"),
+        "tools.js is missing the Retry quick action — N3 not implemented."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_has_ci_log_tail() {
+    // N2: the CI section of the run drawer renders the log tail of
+    // failed jobs inside a collapsible <details>. The endpoint already
+    // ships `log_excerpt`; dropping the template element would hide it.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("bp-run-ci-log"),
+        "index.html is missing the CI log tail details element — N2 not implemented."
+    );
+    assert!(
+        html.contains("j.log_excerpt"),
+        "index.html CI template does not render j.log_excerpt."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxes_view_has_diff_keyboard_nav() {
+    // N6: the diff drawer supports j/k file navigation and the `a`
+    // toggle-all shortcut, with a hint in the drawer header.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/sandboxes-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("sandbox-diff-kbd-hint"),
+        "sandboxes-view.js is missing the keyboard hint — N6 not implemented."
+    );
+    assert!(
+        js.contains("e.key === \"j\"") || js.contains("e.key === 'j'"),
+        "sandboxes-view.js is missing j/k keyboard navigation."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_has_notifications_bell_and_panel() {
+    // N7: the sidebar bell + the notification panel + the module that
+    // wires them. The bell lives inside the app-shell template so it
+    // never leaks to anonymous visitors.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"notifications-bell\""),
+        "missing #notifications-bell"
+    );
+    assert!(
+        html.contains("id=\"notifications-panel\""),
+        "missing #notifications-panel"
+    );
+    assert!(
+        html.contains("/static/notifications.js"),
+        "missing notifications.js script"
+    );
+    let template_open = html
+        .find("<template id=\"app-shell-template\"")
+        .expect("app-shell-template must be present");
+    let template_close = html.rfind("</template>").expect("template must be closed");
+    let bell_pos = html
+        .find("id=\"notifications-bell\"")
+        .expect("#notifications-bell must be present");
+    assert!(
+        bell_pos > template_open && bell_pos < template_close,
+        "#notifications-bell must live inside <template id=\"app-shell-template\"> so it is absent from the DOM for anonymous users."
+    );
+    let js = reqwest::get(format!("{base}/static/notifications.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("/api/notifications"),
+        "notifications.js does not call the notification-center API."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn command_palette_has_extended_search() {
+    // N9: the command palette falls back to remote content search
+    // (message snippets via the S4 endpoint + skill names) when the
+    // query matches no command.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/command-palette.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("searchEverything"),
+        "command-palette.js is missing searchEverything — N9 not implemented."
+    );
+    assert!(
+        js.contains("/v1/chat/search/messages"),
+        "command-palette.js does not call the S4 message search endpoint."
+    );
+}

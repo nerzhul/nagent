@@ -674,7 +674,7 @@ mod tests {
     /// A pre-squash database stopped at the squash point (old 0040):
     /// the shim rewrites version 1 to the baseline, drops the
     /// superseded versions 2..=40, and the migrator then applies the
-    /// ten incrementals on top of the baseline schema.
+    /// eleven incrementals on top of the baseline schema.
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn pre_squash_database_at_the_squash_point_is_reconciled() {
@@ -693,7 +693,7 @@ mod tests {
                 .into_iter()
                 .map(|r| r.get::<i64, _>("version"))
                 .collect();
-        assert_eq!(applied, (1..=12).collect::<Vec<_>>());
+        assert_eq!(applied, (1..=13).collect::<Vec<_>>());
         // Version 1 now carries the baseline checksum, and the
         // incrementals' tables exist (0002 = the old reminders).
         let expected = expected_up_rows(&SQLITE_MIGRATOR);
@@ -735,7 +735,7 @@ mod tests {
                 .into_iter()
                 .map(|r| r.get::<i64, _>("version"))
                 .collect();
-        assert_eq!(applied, (1..=12).collect::<Vec<_>>());
+        assert_eq!(applied, (1..=13).collect::<Vec<_>>());
         // A second run is a clean no-op (idempotence).
         run(&any).await.expect("second run must be a no-op");
     }

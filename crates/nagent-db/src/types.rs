@@ -397,6 +397,34 @@ pub struct NewReminder {
     pub fire_at: DateTime<Utc>,
 }
 
+/// One notification row (N7 notification center). `kind` is one of
+/// `reminder` / `schedule_report` in v1 (the two EventHub events the
+/// server persists); `source_id` links the row back to its origin
+/// (reminder id, run id) as TEXT so both engines store the same
+/// shape. Timestamps are `TIMESTAMPTZ` on postgres and RFC 3339 UTC
+/// TEXT on sqlite, bound by the Rust code.
+#[derive(Debug, Clone)]
+pub struct NotificationRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub read: bool,
+    pub created_at: DateTime<Utc>,
+    pub source_id: Option<String>,
+}
+
+/// Parameters for `Notifications::insert`. The id and `created_at`
+/// are minted server-side; callers only supply the content.
+#[derive(Debug, Clone)]
+pub struct NewNotification {
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub source_id: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserPreferences {
     pub share_location_enabled: bool,

@@ -415,6 +415,9 @@ pub struct AppState {
     /// and `/api/events` routes stay unmounted, no supervisor runs and
     /// the `reminder_*` / `timer_*` agents fail closed.
     pub reminders: Option<crate::reminders::RemindersState>,
+    /// Unified notification center (N7). `None` when there is no
+    /// auth DB — the `/api/notifications*` routes stay unmounted.
+    pub notifications: Option<crate::notifications::NotificationsState>,
     /// X5 Settings → Memory browser (plan 1797586592010 §5.4): the
     /// DB + vault key behind the personal / project memory HTTP
     /// surfaces. `None` when there is no auth DB — the browser routes
@@ -489,6 +492,10 @@ impl std::fmt::Debug for AppState {
                 "reminders",
                 &self.reminders.as_ref().map(|_| "<reminders state>"),
             )
+            .field(
+                "notifications",
+                &self.notifications.as_ref().map(|_| "<notifications state>"),
+            )
             .field("config", &self.config)
             .finish()
     }
@@ -559,6 +566,17 @@ impl FromRef<Arc<AppState>> for crate::reminders::RemindersState {
             .reminders
             .clone()
             .expect("reminders handler reached without a RemindersState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::notifications::NotificationsState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        // Same `Some(_)` precondition — the notifications subtree is
+        // mounted only when `notifications.is_some()`.
+        state
+            .notifications
+            .clone()
+            .expect("notifications handler reached without a NotificationsState on AppState")
     }
 }
 

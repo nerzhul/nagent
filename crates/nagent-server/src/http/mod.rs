@@ -364,6 +364,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_memories(state.clone()))
             .merge(mount_project_memories(state.clone()))
             .merge(mount_skills(state.clone()))
+            .merge(mount_notifications(state.clone()))
             .merge(mount_link_preview(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
             .merge(mount_audit())
@@ -573,10 +574,24 @@ fn mount_project_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 /// Per-user skills CRUD — `GET/POST /api/skills`,
 /// `PUT/DELETE /api/skills/{name}`. Same mounting contract as `mount_memories`:
-/// only fires inside the `auth.enabled` block, so the protected
-/// subtree's `RequireAuth` + CSRF middleware applies automatically.
+/// only fires inside the `auth.enabled` block, so the protected subtree's
+/// `RequireAuth` + CSRF middleware applies automatically.
 fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::skills::routes::build_skills_router(state)
+}
+
+/// Unified notification center (N7) — `GET /api/notifications`,
+/// `POST /api/notifications/{id}/read`,
+/// `POST /api/notifications/read-all`. Same mounting contract as
+/// `mount_skills`: only fires inside the `auth.enabled` block, so the
+/// protected subtree's `RequireAuth` + CSRF middleware applies
+/// automatically. Mounts nothing when there is no auth DB (no
+/// `NotificationsState`).
+fn mount_notifications(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.notifications.is_none() {
+        return Router::new();
+    }
+    crate::notifications::routes::build_notifications_router(state)
 }
 
 /// Permanent tool permissions — `GET /api/tool-permissions` and
