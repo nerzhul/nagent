@@ -17,7 +17,7 @@ visitors never see the chat/voice controls at all — see §8.
 
 ## 1. Top-level structure
 
-### 1.1 Modes (Welcome / Transcript / Discussion / Scheduled / Stories / PRs / Tasks / Blueprints / Sandboxes / Settings)
+### 1.1 Modes (Welcome / Transcript / Discussion / Scheduled / Stories / PRs / Tasks / Reminders / Blueprints / Sandboxes / Settings)
 
 - A `role="tablist"` toggle in the sidebar switches between the views
   (`#mode-welcome-btn`, `#mode-transcript-btn`, `#mode-discussion-btn`, …).
@@ -159,17 +159,11 @@ or `AudioCapture` — only the DOM anchor changes.
   the SSE stream live: per-node steps, a `done/total` node counter and
   the final output, with "Open in blueprint editor" to jump to the
   graph.
-- **Reminders & timers pane** (`#tasks-reminders`, consolidated plan
-  §3.1 L1 / §4.2c): the Tasks-tab view of the activity data — the live
-  reminders (`GET /api/reminders`) and in-memory timers
-  (`GET /api/timers`), fire time + status per row, with **Cancel**
-  (`POST /api/reminders/:id/cancel` / `POST /api/timers/:id/cancel`)
-  and **Refresh**. The section is gated by the `reminders` feature
-  flag (hidden when `[reminders].enabled = false` or no auth DB) and
-  refreshes on tab entry, on the 2-minute auto-refresh, and on every
-  `nagent:activity-changed` event (a reminder/timer firing elsewhere).
-  Cancelling here also refreshes the chat header's activity drawer
-  (`#chat-activity`, §4.2b) — same data, two entry points.
+- **Reminders & timers** moved out of this view: they live in their own
+  top-level **Reminders** view (§1.4c), reached from the Tasks submenu
+  in the left sidebar. The chat header's activity drawer was removed at
+  the same time, so that view is the single surface for the activity
+  data.
 - **Edit drawer** (`#tasks-sandbox`): creation/edition form — a name
   (the `/name` slug, with a `/` prefix adornment), a blueprint
   picker fed by `GET /api/blueprints`, and one field group per
@@ -349,6 +343,37 @@ or `AudioCapture` — only the DOM anchor changes.
   location, mic, send) — the reasoning level moved into the model
   picker's per-model submenu (plan `1797532119304` §4.8).
 
+### 1.4c Reminders view (activity center)
+
+Top-level view (`#view-reminders`, mode `reminders`) hosting the
+activity center — the live reminders (`GET /api/reminders`) and
+in-memory timers (`GET /api/timers`) the assistant set through the
+chat (consolidated plan §3.1 L1 / §4.2c). Reached from the left
+sidebar's **Tasks submenu** (`#sidebar-tasks-sub`, the caret on the
+Tasks button), where the **Reminders** entry (`#mode-reminders-btn`)
+sits before **Blueprints**; the command palette offers it too when the
+feature is on.
+
+- Gated by the `reminders` feature flag: `reminders-view.js` calls
+  `mode.setRemindersEnabled(...)` on every features refresh, which
+  hides the sidebar entry and falls back to the default mode when the
+  flag turns off while the view is open (same pattern as Stories /
+  PRs / Sandboxes / Scheduled).
+- Rows show the message, fire time and status (`pending` / `fired`),
+  with **Cancel** (`POST /api/reminders/:id/cancel` /
+  `POST /api/timers/:id/cancel`, CSRF-checked; a foreign /
+  already-fired / unknown id is an indistinguishable
+  `cancelled: false`) and a **Refresh** action in the page header.
+- The list refreshes on view entry, on the 2-minute auto-refresh, and
+  on every `nagent:activity-changed` event (a reminder/timer firing or
+  being cancelled elsewhere). `static_assets.rs::
+  reminders_live_in_their_own_sidebar_view` pins the view ids, the
+  submenu position before Blueprints, and the absence of the list from
+  the Tasks view.
+- Delivery is unchanged: `chat/activity.js` still owns the
+  `/api/events` WebSocket that appends the system chat bubble, fires
+  the browser notification and reads the text aloud (§4.2c).
+
 ### 1.5 Blueprints tab (node-graph editor)
 
 - A mode, **Blueprints** (`#mode-blueprints-btn` / `#view-blueprints`),
@@ -359,16 +384,17 @@ or `AudioCapture` — only the DOM anchor changes.
   `docs/blueprints.md`).
 - **List view**: the caller's blueprints with "+ New blueprint"
   (name + description) and per-card Edit / Run / Duplicate / Delete.
-- **Shipped templates panel** (`#bp-templates`, L2 daily brief plan
+- **Import template menu** (`#bp-import-menu`, L2 daily brief plan
   `1797365547598`): when `GET /api/blueprints/templates` returns any,
-  the list view shows a "Shipped templates" section above the blueprint
-  list — one row per template (name + description) with an **Install**
-  button. Install materializes the template as the caller's own
-  blueprint **and** task (`POST /api/blueprints/templates/:name/install`,
-  201); a 409 (name already taken) toasts "already installed — edit or
-  duplicate it instead". The shipped `daily-brief` template is then
-  scheduled from the **Tasks** tab (cron is UTC); see
-  `docs/blueprints.md` §Shipped templates.
+  the header actions carry an "Import template" dropdown next to
+  "+ New blueprint" listing the shipped templates (name, description
+  as tooltip); picking one installs it. Install materializes the
+  template as the caller's own blueprint **and** task
+  (`POST /api/blueprints/templates/:name/install`, 201); a 409 (name
+  already taken) toasts "already installed — edit or duplicate it
+  instead". The shipped `daily-brief` template is then scheduled from
+  the **Tasks** tab (cron is UTC); see `docs/blueprints.md`
+  §Shipped templates.
 - **Editor view**: three panes — palette (node types from
   `GET /api/blueprints/meta/node-types`: the v1 `input.text`,
   `input.github_pr`, `input.shortcut_story`, `llm.prompt`,
@@ -699,18 +725,19 @@ width instead of losing a fixed 260px rail on every screen.
   LLM status pill) and the export / settings buttons stay reachable at
   the bottom of a long answer instead of forcing a scroll back up.
 - Header controls, in order: the status pill (right-aligned by
-  `margin-left: auto`), then four equal icon buttons sharing the
-  `.chat-icon-btn` chrome — `#chat-docs-btn`, `#chat-env-btn`,
-  `#chat-export-menu` and `#chat-settings-btn`. The two drawer triggers
-  are hidden until their feature is available: `#chat-docs-btn` by the
-  `documents` flag (`documents.js`), `#chat-env-btn` by the integration
-  probe (`integrations.js`). There is **no Clear button**: clearing is a
-  per-session action and lives on the session row in the sidebar chat
-  list (§4.1), next to the session it would delete.
+  `margin-left: auto`), then the icon buttons sharing the
+  `.chat-icon-btn` chrome — `#chat-docs-btn`, the per-session tools
+  (todo, specs, filter, mode, sandbox, explorer), `#chat-export-menu`
+  and `#chat-settings-btn`. `#chat-docs-btn` is hidden until its
+  feature is available (the `documents` flag, `documents.js`). The
+  environment and activity buttons were removed from this header:
+  integrations are managed in Settings → Integrations (§4.4a) and
+  reminders / timers in the Reminders view (§1.4c). There is
+  **no Clear button**: clearing is a per-session action and lives on
+  the session row in the sidebar chat list (§4.1), next to the session
+  it would delete.
 - `#chat-docs-btn` (`.chat-icon-btn`): opens the documents drawer
   (§4.2b), which hosts the attachment panel of §4.2a.
-- `#chat-env-btn` (`.chat-icon-btn`): opens the environment drawer
-  (§4.2b), which hosts the integrations rows of §4.4.
 - `#chat-settings-btn` (`.chat-icon-btn`): opens the chat settings
   drawer, see §4.3.
 - `#chat-export-menu` (`.chat-icon-menu`, a `<details>` whose
@@ -744,14 +771,14 @@ width instead of losing a fixed 260px rail on every screen.
   Privacy & context section for location management (see §4.4a).
   Hidden outright when `window.isSecureContext === false`.
 
-### 4.2b Chat drawers (`#chat-docs`, `#chat-env`, `#chat-activity`, `#chat-sheet`)
+### 4.2b Chat drawers (`#chat-docs`, `#chat-sheet`)
 
-All four right-hand panels are the same component: a `.chat-sheet` shell
+Both right-hand panels are the same component: a `.chat-sheet` shell
 spanning the view, holding a `.chat-sheet__scrim` and a
 `.chat-sheet__panel` aside. One controller owns them all —
 `static/chat-settings-sheet.js`, exposed as the `drawers` module
 export (`{ open, close, closeAll, isOpen }`) — keyed by a
-small `DRAWERS` descriptor array (`docs`, `env`, `activity`, `settings`).
+small `DRAWERS` descriptor array (`docs`, `settings`).
 
 - **One at a time**: they slide in from the same edge, so opening one
   closes the others. Esc, the scrim, the `×` close button and a mode
@@ -759,23 +786,21 @@ small `DRAWERS` descriptor array (`docs`, `env`, `activity`, `settings`).
   returns to the trigger on close.
 - **`draweropen` event**: the controller dispatches
   `document`-scoped `CustomEvent("draweropen", { detail: { name } })` on
-  every open. Consumers that render lazily subscribe to it instead of
-  watching `data-open`; `integrations.js` refreshes the service list on
-  `name === "env"` this way.
+  every open, so consumers can render lazily instead of watching
+  `data-open`.
 - **`#chat-docs`** (`.chat-sheet__panel--narrow`, 320px): the attachment
   panel of §4.2a. `documents.js` still resolves `#documents-panel` by id
   and gates `#chat-docs-btn` from the `documents` feature flag — hiding
   the trigger rather than the panel, so the drawer can never be opened
   with an empty body.
-- **`#chat-env`**: the `#chat-integrations` rows of §4.4 plus the
-  server-side tool list.
-- **`#chat-activity`** (`.chat-sheet__panel--narrow`, 320px): the
-  activity center of §4.2c — the user's live reminders and timers with
-  per-row cancel. `chat/activity-panel.js` mounts the list and refreshes
-  it on `draweropen` (`name === "activity"`) and on every
-  `nagent:activity-changed` event; `chat.js` gates `#chat-activity-btn`
-  from the `reminders` feature flag (same pattern as `#chat-docs-btn`).
 - **`#chat-sheet`**: the speech controls of §4.3.
+
+The environment drawer (`#chat-env`) and the activity drawer
+(`#chat-activity`) were removed from the chat header: the integrations
+rows moved to Settings → Integrations (§4.4a) — the only remaining
+surface, editor modal included — and the activity center to the
+Reminders view (§1.4c). The server-side tool list (`GET /v1/agents`)
+that the environment drawer showed is no longer surfaced in the UI.
 
 ### 4.2c Reminders, timers and the activity center (consolidated plan §3.1 L1)
 
@@ -819,15 +844,15 @@ long). The hub is the same `/api/events` socket reminders use, so the
 push rides the `reminders` feature gate; a brief that fires while the tab
 is closed is simply not pushed — its digest stays in the session history.
 
-The activity center (`#chat-activity`, §4.2b) lists the live items from
-`GET /api/reminders` + `GET /api/timers` with fire time, status badge
-(`pending` / `fired`) and a Cancel button (`POST …/:id/cancel`,
+The activity center — the Reminders view (§1.4c) — lists the live items
+from `GET /api/reminders` + `GET /api/timers` with fire time, status
+badge (`pending` / `fired`) and a Cancel button (`POST …/:id/cancel`,
 CSRF-checked; a foreign / already-fired / unknown id is an
 indistinguishable `cancelled: false`). The subsystem is gated by
 `[reminders].enabled` (default on, requires the auth DB): when off,
 `/api/features` reports `reminders: false`, the routes are not mounted,
 no supervisor runs, the six agents fail closed, and the UI surfaces
-(activity button, Notifications settings tab, WebSocket client) stay
+(Reminders view, Notifications settings tab, WebSocket client) stay
 hidden.
 
 ### 4.2d In-conversation filter (hidden by default)
@@ -910,8 +935,8 @@ and the conversation lost the vertical space.
 
 - **Lifecycle**: the controller is
   `crates/nagent-server/src/static/chat-settings-sheet.js`
-  (the `drawers` export, the controller shared with the documents and
-  environment drawers — §4.2b). The shell and
+  (the `drawers` export, the controller shared with the documents
+  drawer — §4.2b). The shell and
   the panel stay mounted; `data-open="true"` on `#chat-sheet` drives
   both the slide-in (`transform` on `.chat-sheet__panel`) and the scrim
   fade, so closing mid-open retracts from wherever the transition got
@@ -970,22 +995,19 @@ and the conversation lost the vertical space.
 - `#chat-record-btn` (SVG mic/stop icons, title
   `Start voice recording (Ctrl+Shift+D)`) stays in the composer.
 
-### 4.4 Integrations section (`#chat-integrations`)
+### 4.4 Integrations — Settings-only surface
 
-The `Advanced` disclosure is gone: its last remaining rows
-(`#chat-integrations`) now sit in the environment drawer (`#chat-env`,
-§4.2b) opened by `#chat-env-btn`, and everything else it used to hold
-moved to the chat settings drawer (§4.3) or to the Settings tab (§4.4a).
-The empty `<details class="chat-advanced">` shell was removed together
-with its `hidden` toggles in `chat.js` — nothing ever populated it, and
-a summary-less `<details>` renders the browser default "Details" label.
-
-The section is a plain `<div>`, not a `<details>`: it used to refresh from
-the disclosure's `toggle` event, and now listens for the controller's
-`draweropen` event with `detail.name === "env"` instead. Visibility still
-moves to the header button — when the row list is unavailable the section
-is hidden *and* `#chat-env-btn` is hidden, so the drawer cannot open onto
-an empty body.
+The chat-side integrations section (`#chat-integrations`) and its
+environment drawer (`#chat-env`, opened by `#chat-env-btn`) were
+removed from the Discussion view: the header button duplicated
+Settings → Integrations and pulled credential management into the
+conversation. Everything now lives in Settings → Integrations
+(§4.4a) — the service list, the Configure / Edit buttons and the
+per-field editor modal (`static/integrations.js`, opened from the
+settings list through the `integrations` module export). The modal
+PUTs the values to `PUT /api/integrations/:id/credentials`
+(CSRF-protected) and issues `DELETE` for Remove; `password` fields
+render as `<input type="password">` and are never displayed back.
 
 When `feature("llm") === false` (LLM proxy not wired on this server)
 the chat header is hidden and `#chat-disabled-notice` is shown instead
@@ -993,20 +1015,6 @@ the chat header is hidden and `#chat-disabled-notice` is shown instead
 offers an unusable list. A reachable upstream that returns no models
 still keeps the picker visible — the server falls back to
 `[default_model]`.
-
-- **Integrations rows** (`#chat-integrations`, hidden until
-  `auth.enabled = true` AND the user is logged in): one row per
-  registered service with an icon, label, "Configured" /
-  "Not configured" status pill, and a Configure / Edit button.
-  The Configure / Edit button opens a modal with a `<form>` per
-  field (`<input type="password">` for `password` fields,
-  `<input type="url">` for `url` fields). PUT sends the values to
-  `PUT /api/integrations/:id/credentials` (CSRF-protected); a
-  separate Remove button issues `DELETE`. The v1 framework ships
-  with an empty registry so the panel shows "No integrations
-  available yet" until follow-up PRs add concrete `ServiceDef`
-  entries — the HTTP surface is fully wired in advance. The same
-  services are configured from Settings → Integrations (§4.4a).
 
 ### 4.4a Settings tab (`<main id="view-settings">`)
 
@@ -1158,7 +1166,8 @@ server advertises tools, naming the agents the model can call.
 
 - **Integrations** (`#settings-integrations`): the per-user
   service cards (`#settings-integrations-list`), populated by
-  `integrations.js`.
+  `settings-integrations.js` (the editor modal itself lives in
+  `integrations.js`).
 - **MCP** (`#settings-mcp`, plan 1796030114001): per-user remote MCP
   servers. URL-first add form (`#mcp-server-add-form` — paste e.g.
   `https://mcp.shortcut.com/mcp`, press "Add server"; the name is

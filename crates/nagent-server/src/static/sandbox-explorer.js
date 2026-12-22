@@ -29,6 +29,7 @@ export class SandboxExplorer {
     this.title = opts.title || "Files";
     this.onOpenInChat = opts.onOpenInChat || null;
     this.onFileOpen = opts.onFileOpen || null;
+    this.headerExtra = opts.headerExtra || null;
     this.expandedDirs = new Set();
     this.childrenCache = new Map();
     this.diffMap = new Map();
@@ -78,6 +79,9 @@ export class SandboxExplorer {
     title.textContent = this.title;
     title.title = this.title;
     header.appendChild(title);
+    // Owner-supplied header action (e.g. the chat panel's Diff button);
+    // the same node is re-appended whenever the shell is rebuilt.
+    if (this.headerExtra) header.appendChild(this.headerExtra);
     this.treeView.appendChild(header);
 
     this.statsEl = document.createElement("div");
@@ -345,8 +349,8 @@ export class SandboxExplorer {
     }
   }
 
-  /// Inline file pane (Sandboxes tab drawer only — wide and
-  /// viewport-bounded, so the code scrolls properly).
+/// Inline file pane (Sandboxes tab drawer only — wide and
+/// viewport-bounded, so the code scrolls properly).
   async openFileInline(path, opts = {}) {
     this.selectedFile = path;
     this.currentView = "file";
@@ -359,13 +363,12 @@ export class SandboxExplorer {
     });
     this.fileView.appendChild(header);
 
-    const body = document.createElement("div");
-    body.className = "explorer-file-body";
+    const pane = createFilePane();
     const loading = document.createElement("p");
     loading.className = "explorer-loading";
     loading.textContent = "Loading…";
-    body.appendChild(loading);
-    this.fileView.appendChild(body);
+    pane.body.appendChild(loading);
+    this.fileView.appendChild(pane.wrap);
 
     let fileData, diffData = null;
     try {
@@ -383,16 +386,89 @@ export class SandboxExplorer {
         this.showTreeView();
         return;
       }
-      body.textContent = "";
+      pane.body.textContent = "";
       const p = document.createElement("p");
       p.className = "explorer-error";
       p.textContent = `Could not load: ${err.message}`;
-      body.appendChild(p);
+      pane.body.appendChild(p);
       return;
     }
 
-    body.textContent = "";
-    renderFileContent(body, fileData, diffData, path, this.onOpenInChat);
+    pane.body.textContent = "";
+    renderFileContent(pane.body, fileData, diffData, path, this.onOpenInChat);
+    renderDiffRuler(pane.ruler, diffData, fileData.total_lines || 0);
+  }
+}
+
+/// File pane shell: body scrollport + right-edge diff overview ruler
+/// (VS Code overview-ruler style — colored blocks proportional to the
+/// file's line numbers). The header is built separately with
+/// `buildFilePaneHeader`.
+export function createFilePane() {
+  const wrap = document.createElement("div");
+  wrap.className = "explorer-filewrap";
+  const body = document.createElement("div");
+  body.className = "explorer-file-body";
+  const ruler = document.createElement("div");
+  ruler.className = "explorer-file-ruler";
+  wrap.appendChild(body);
+  wrap.appendChild(ruler);
+  return { wrap, body, ruler };
+}
+
+/// Paint the overview ruler: one block per contiguous diff range,
+/// positioned proportionally over the file's total line count. Green
+/// for insertions, red for the positions where content was deleted.
+export function renderDiffRuler(el, diffData, totalLines) {
+  el.textContent = "";
+  if (!diffData || !totalLines || !Array.isArray(diffData.hunks)) return;
+  const ranges = [];
+  for (const hunk of diffData.hunks) {
+    const m = hunk.header.match(/^@@\s*(-\d+(?:,\d+)?)\s*\+(\d+(?:,\d+)?)\s*@@/);
+    if (!m) continue;
+    let newLine = parseInt(m[2], 10);
+    let runKind = null;
+    let runStart = 0;
+    let runEnd = 0;
+    const flushRun = () => {
+      if (runKind) ranges.push({ start: runStart, end: runEnd, kind: runKind });
+      runKind = null;
+    };
+    for (const line of hunk.lines || []) {
+      if (line.prefix === "+") {
+        if (runKind !== "added") {
+          flushRun();
+          runKind = "added";
+          runStart = newLine;
+          runEnd = newLine;
+        } else {
+          runEnd = newLine;
+        }
+        newLine++;
+      } else if (line.prefix === "-") {
+        if (runKind !== "deleted") {
+          flushRun();
+          runKind = "deleted";
+          runStart = newLine;
+          runEnd = newLine;
+        } else {
+          runEnd = newLine;
+        }
+      } else {
+        flushRun();
+        newLine++;
+      }
+    }
+    flushRun();
+  }
+  for (const r of ranges) {
+    const span = document.createElement("span");
+    span.className = r.kind === "added" ? "ruler-added" : "ruler-deleted";
+    const top = ((r.start - 1) / totalLines) * 100;
+    const height = Math.max(((r.end - r.start + 1) / totalLines) * 100, 0.8);
+    span.style.top = `${top}%`;
+    span.style.height = `${height}%`;
+    el.appendChild(span);
   }
 }
 
@@ -429,7 +505,9 @@ export function renderFileContent(body, fileData, diffData, path, onOpenInChat) 
   const deletedBefore = new Map();
   if (diffData) {
     for (const hunk of diffData.hunks || []) {
-      const m = hunk.header.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      // The server formats hunk headers as "@@-a,b +c,d @@ …" (no
+      // space after the opening @@), unlike unified diff output.
+      const m = hunk.header.match(/^@@\s*(-\d+(?:,\d+)?)\s*\+(\d+(?:,\d+)?)\s*@@/);
       if (!m) continue;
       let newLine = parseInt(m[2], 10);
       for (const line of hunk.lines || []) {
@@ -455,12 +533,20 @@ export function renderFileContent(body, fileData, diffData, path, onOpenInChat) 
 
   lines.forEach((text, i) => {
     const lineNum = i + 1;
+    // Deletion boundaries are drawn as their own thin tick between
+    // lines (VS Code draws them in the gutter margin, never combined
+    // with the line's own decoration) — a replaced block must not show
+    // red over the added line's green.
+    if (deletedBefore.has(lineNum)) {
+      const marker = document.createElement("div");
+      marker.className = "explorer-delim-marker";
+      pre.appendChild(marker);
+    }
     const div = document.createElement("div");
     div.className = "explorer-file-line";
-      const prefix = lineDiff.get(lineNum);
-      if (prefix === "+") div.classList.add("diff-add", "bar-added");
-      else if (prefix === "-") div.classList.add("diff-del");
-      if (deletedBefore.has(lineNum)) div.classList.add("bar-deleted");
+    const prefix = lineDiff.get(lineNum);
+    if (prefix === "+") div.classList.add("diff-add", "bar-added");
+    else if (prefix === "-") div.classList.add("diff-del");
 
     const gutter = document.createElement("span");
     gutter.className = "explorer-line-gutter";

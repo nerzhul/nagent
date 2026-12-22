@@ -58,59 +58,6 @@ const TasksView = {
     const sandboxesEnabled = ref(feature("sandboxes"));
     const sandboxesList = ref([]);
 
-    const remindersEnabled = ref(feature("reminders"));
-    const activityRows = ref([]);
-    const activityBusy = ref(null);
-
-    async function loadReminders() {
-      if (!remindersEnabled.value) {
-        activityRows.value = [];
-        return;
-      }
-      try {
-        const [remindersBody, timersBody] = await Promise.all([
-          api.get("/api/reminders").catch(() => ({ data: [] })),
-          api.get("/api/timers").catch(() => ({ data: [] })),
-        ]);
-        const reminderRows = ((remindersBody && remindersBody.data) || []).map((r) => ({
-          kind: "reminder",
-          id: r.id,
-          message: r.message,
-          fire_at: r.fire_at,
-          status: r.status,
-        }));
-        const timerRows = ((timersBody && timersBody.data) || []).map((r) => ({
-          kind: "timer",
-          id: r.id,
-          message: r.message,
-          fire_at: r.fire_at,
-          status: "pending",
-        }));
-        activityRows.value = [...reminderRows, ...timerRows].sort((a, b) =>
-          String(a.fire_at).localeCompare(String(b.fire_at)),
-        );
-      } catch (_err) {
-        activityRows.value = [];
-      }
-    }
-
-    async function cancelActivity(row) {
-      if (!row) return;
-      activityBusy.value = row.id;
-      try {
-        const path = row.kind === "timer"
-          ? `/api/timers/${row.id}/cancel`
-          : `/api/reminders/${row.id}/cancel`;
-        await api.post(path, {});
-        await loadReminders();
-        document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
-      } catch (err) {
-        setStatus(`Could not cancel: ${err.data?.error || err.message}`, "error");
-      } finally {
-        activityBusy.value = null;
-      }
-    }
-
     async function loadSandboxes() {
       if (!sandboxesEnabled.value) { sandboxesList.value = []; return; }
       try {
@@ -177,7 +124,6 @@ const TasksView = {
         setStatus("", "");
         loadRuns();
         loadSandboxes();
-        loadReminders();
       } catch (err) {
         setStatus(`Could not load tasks: ${err.message}`, "error");
       }
@@ -790,16 +736,8 @@ const TasksView = {
       sandboxesEnabled.value = Boolean(f && f.sandboxes);
       if (sandboxesEnabled.value) loadSandboxes();
       else sandboxesList.value = [];
-      remindersEnabled.value = Boolean(f && f.reminders);
-      if (remindersEnabled.value) loadReminders();
-      else activityRows.value = [];
     });
     if (sandboxesEnabled.value) loadSandboxes();
-    if (remindersEnabled.value) loadReminders();
-
-    document.addEventListener("nagent:activity-changed", () => {
-      if (tabVisible.value) loadReminders();
-    });
 
     document.addEventListener("blueprints-changed", () => {
       if (tabVisible.value) loadAll(true);
@@ -820,7 +758,6 @@ const TasksView = {
       expandedRunId, runDetail, runDetailError, runDetailLoading, runOutputs,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
       sandboxesEnabled, sandboxesList, sandboxNameFor,
-      remindersEnabled, activityRows, activityBusy, loadReminders, cancelActivity,
       schedOpen, schedTask, schedExisting, schedError, schedForm, schedFor,
       openSchedule, closeSchedule, saveSchedule, deleteSchedule, runScheduleNow,
       bindings, monitors, bindingsFor, monitorsFor, WEBHOOK_EVENTS, MONITOR_KINDS,

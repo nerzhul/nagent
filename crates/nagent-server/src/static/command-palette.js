@@ -49,6 +49,7 @@ function baseCommands() {
   const modes = MODES.slice();
   if (modeApi.storiesEnabled()) modes.push(["stories", "Stories"]);
   if (modeApi.prsEnabled()) modes.push(["prs", "PRs"]);
+  if (modeApi.remindersEnabled()) modes.push(["reminders", "Reminders"]);
   for (const [mode, label] of modes) {
     cmds.push({
       group: "Go to",

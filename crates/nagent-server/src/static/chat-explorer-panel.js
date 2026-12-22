@@ -8,7 +8,7 @@
 // between the tree and the chat; refreshes are event-driven (tool
 // writes, round ends) — there is no manual refresh button and no
 // polling loop.
-import { SandboxExplorer, buildFilePaneHeader, renderFileContent } from "/static/sandbox-explorer.js";
+import { SandboxExplorer, buildFilePaneHeader, renderFileContent, createFilePane, renderDiffRuler } from "/static/sandbox-explorer.js";
 import { getServerSessionId } from "/static/chat/server-sync.js";
 import { mode } from "/static/mode.js";
 
@@ -23,6 +23,45 @@ let fileColumnPath = null;
 function insertIntoComposer(path) {
   const input = $("chat-input");
   if (input) { input.value = `@file:${path} ` + input.value; input.focus(); }
+}
+
+let diffBtn = null;
+
+/// Discreet dev-mode action in the tree header: opens the worktree
+/// diff drawer (Sandboxes tab hook). Visible only while the session
+/// has a worktree — same gating as the old chat-header button.
+function ensureDiffButton() {
+  if (diffBtn) return diffBtn;
+  diffBtn = document.createElement("button");
+  diffBtn.type = "button";
+  diffBtn.className = "ghost explorer-diff-btn";
+  diffBtn.hidden = true;
+  diffBtn.setAttribute("aria-label", "Open the worktree diff");
+  diffBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg><span>Diff</span>';
+  diffBtn.addEventListener("click", () => {
+    window.nagentSandboxesView?.openChatWorktreeDiff();
+  });
+  return diffBtn;
+}
+
+/// Show/hide the header Diff button and refresh its tooltip from the
+/// worktree entry (branch, repo, head, dirty state, path).
+function setDiffButton(wt) {
+  const btn = ensureDiffButton();
+  if (!wt) {
+    btn.hidden = true;
+    return;
+  }
+  const parts = [
+    wt.branch || "worktree",
+    wt.dest && `repo ${wt.dest}`,
+    wt.head,
+    wt.dirty ? "dirty" : "",
+    wt.path,
+  ].filter(Boolean);
+  btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
+  btn.hidden = false;
 }
 
 function closeFileColumn() {
@@ -54,23 +93,22 @@ async function openFileInColumn(path, opts = {}) {
     if (opts.silent && fileColumnPath === path) return;
     col.textContent = "";
     col.appendChild(buildFilePaneHeader(path, diffEntry, closeFileColumn));
-    const body = document.createElement("div");
-    body.className = "explorer-file-body";
+    const errPane = createFilePane();
     const p = document.createElement("p");
     p.className = "explorer-error";
     p.textContent = `Could not load: ${err.message}`;
-    body.appendChild(p);
-    col.appendChild(body);
+    errPane.body.appendChild(p);
+    col.appendChild(errPane.wrap);
     fileColumnPath = path;
     col.dataset.open = "true";
     return;
   }
   col.textContent = "";
   col.appendChild(buildFilePaneHeader(path, diffEntry, closeFileColumn));
-  const body = document.createElement("div");
-  body.className = "explorer-file-body";
-  renderFileContent(body, fileData, diffData, path, insertIntoComposer);
-  col.appendChild(body);
+  const pane = createFilePane();
+  renderFileContent(pane.body, fileData, diffData, path, insertIntoComposer);
+  renderDiffRuler(pane.ruler, diffData, fileData.total_lines || 0);
+  col.appendChild(pane.wrap);
   fileColumnPath = path;
   col.dataset.open = "true";
 }
@@ -101,6 +139,7 @@ async function resolveWorktreeTarget(sid) {
     if (wt) {
       return {
         sandboxId,
+        wt,
         baseUrl: `/api/sandboxes/${encodeURIComponent(sandboxId)}/chat-worktrees/${encodeURIComponent(sid)}`,
         title: `Worktree · ${wt.dest || sid.slice(0, 8)}`,
       };
@@ -145,6 +184,7 @@ function ensureExplorerFor(target) {
     explorer = new SandboxExplorer(panel, {
       baseUrl: target.baseUrl,
       title: target.title,
+      headerExtra: ensureDiffButton(),
       onFileOpen: (path) => openFileInColumn(path),
     });
   }
@@ -159,6 +199,7 @@ async function syncToSession(sid) {
   const gen = ++syncGen;
   const target = await resolveWorktreeTarget(sid ?? (await getServerSessionId()));
   if (gen !== syncGen) return; // a newer sync superseded this one
+  setDiffButton(target ? target.wt : null);
   if (target) {
     const ex = ensureExplorerFor(target);
     if (explorerJustCreated) void ex.load();
@@ -176,6 +217,7 @@ async function toggleExplorer() {
   }
   const sid = await getServerSessionId();
   const target = await resolveWorktreeTarget(sid);
+  setDiffButton(target ? target.wt : null);
   if (!target) {
     const panel = $("chat-explorer");
     panel.textContent = "";

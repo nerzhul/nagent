@@ -2,7 +2,7 @@ import { router, onRoute, getPendingRoute, parseHash } from "/static/router.js";
 import { chatRuntime } from "/static/store.js";
 
 const STORAGE_KEY = "nagent.mode";
-const VALID_MODES = new Set(["welcome", "transcript", "discussion", "tasks", "scheduled", "blueprints", "settings", "stories", "prs", "sandboxes"]);
+const VALID_MODES = new Set(["welcome", "transcript", "discussion", "tasks", "scheduled", "blueprints", "settings", "stories", "prs", "sandboxes", "reminders"]);
 const DEFAULT_MODE = "welcome";
 
 let storiesEnabled = false;
@@ -10,12 +10,14 @@ let prsEnabled = false;
 
 let sandboxesEnabled = false;
 let scheduledEnabled = false;
+let remindersEnabled = false;
 
 const PAIRS = {
   welcome:    { btn: "mode-welcome-btn",    view: "view-welcome"    },
   transcript: { btn: "mode-transcript-btn", view: "view-transcript" },
   discussion: { btn: "mode-discussion-btn", view: "view-discussion" },
   tasks:      { btn: "mode-tasks-btn",      view: "view-tasks"      },
+  reminders:  { btn: "mode-reminders-btn",  view: "view-reminders"  },
   scheduled:  { btn: "mode-scheduled-btn",  view: "view-scheduled"  },
   blueprints: { btn: "mode-blueprints-btn", view: "view-blueprints" },
   settings:   { btn: "mode-settings-btn",   view: "view-settings"   },
@@ -158,7 +160,8 @@ function applyMode(mode, { dispatch = true } = {}) {
     (mode !== "stories" || storiesEnabled) &&
     (mode !== "prs" || prsEnabled) &&
     (mode !== "sandboxes" || sandboxesEnabled) &&
-    (mode !== "scheduled" || scheduledEnabled)
+    (mode !== "scheduled" || scheduledEnabled) &&
+    (mode !== "reminders" || remindersEnabled)
       ? mode
       : DEFAULT_MODE;
   for (const [m, pair] of Object.entries(PAIRS)) {
@@ -247,6 +250,8 @@ function rebind() {
   if (sandboxesBtn) sandboxesBtn.hidden = !sandboxesEnabled;
   const scheduledBtn = document.getElementById(PAIRS.scheduled.btn);
   if (scheduledBtn) scheduledBtn.hidden = !scheduledEnabled;
+  const remindersBtn = document.getElementById(PAIRS.reminders.btn);
+  if (remindersBtn) remindersBtn.hidden = !remindersEnabled;
 }
 
 function boot() {
@@ -376,6 +381,19 @@ function setScheduledEnabled(on) {
   }
 }
 
+function setRemindersEnabled(on) {
+  remindersEnabled = on;
+  const btn = document.getElementById(PAIRS.reminders.btn);
+  if (btn) btn.hidden = !on;
+  const stored = readStoredMode();
+  if (on && stored === "reminders") {
+    applyMode("reminders");
+  } else if (!on && activeMode() === "reminders") {
+    writeStoredMode(DEFAULT_MODE);
+    applyMode(DEFAULT_MODE);
+  }
+}
+
 export const mode = {
   current: () => activeMode(),
   settingsSection: () => activeSettingsSection(),
@@ -392,6 +410,8 @@ export const mode = {
   sandboxesEnabled: () => sandboxesEnabled,
   setScheduledEnabled,
   scheduledEnabled: () => scheduledEnabled,
+  setRemindersEnabled,
+  remindersEnabled: () => remindersEnabled,
   rebind,
   sidebarCollapsed: readStoredSidebarCollapsed,
   SIDEBAR_STORAGE_KEY,

@@ -210,6 +210,13 @@
         </svg>
       </button>
       <div class="sidebar-subnav" id="sidebar-tasks-sub" :hidden="!tasksSubOpen">
+        <button role="tab" id="mode-reminders-btn" aria-selected="false" title="Reminders" data-i18n-title="mode.reminders"
+                data-mode="reminders" aria-controls="view-reminders" hidden>
+          <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+          </svg>
+          <span data-i18n="mode.reminders">Reminders</span>
+        </button>
         <button role="tab" id="mode-blueprints-btn" aria-selected="false" title="Blueprints" data-i18n-title="mode.blueprints"
                 data-mode="blueprints" aria-controls="view-blueprints">
           <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -431,14 +438,6 @@
           <path fill="currentColor" d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5zm0 2.5L16.5 7H14V4.5zM8 12h8v1.6H8V12zm0 3.4h8V17H8v-1.6z"/>
         </svg>
       </button>
-      <button id="chat-env-btn" type="button" class="chat-icon-btn"
-              aria-label="Environment" title="Environment — connected services and server-side tools"
-              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-env-panel"
-              hidden>
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
-          <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
-        </svg>
-      </button>
       <span class="chat-todo-anchor">
       <button id="chat-todo-btn" type="button" class="chat-icon-btn"
               aria-label="Todo" title="Todo — the session's current checklist"
@@ -485,14 +484,6 @@
     </div>
       </span>
 
-      <button id="chat-activity-btn" type="button" class="chat-icon-btn"
-              aria-label="Activity" title="Activity — reminders and timers"
-              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-activity-panel"
-              hidden>
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
-          <path fill="currentColor" d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
-        </svg>
-      </button>
       <button id="chat-filter-toggle" type="button" class="chat-icon-btn"
               aria-label="Filter messages" title="Filter this conversation — /"
               aria-controls="chat-filter-bar" aria-expanded="false">
@@ -538,17 +529,6 @@
         </button>
         <ul id="chat-sandbox-menu" class="chat-header-menu" role="menu" hidden></ul>
       </div>
-      <button id="chat-worktree-btn" type="button" class="chat-icon-btn" hidden
-              aria-label="Chat worktree" title="">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <line x1="6" y1="3" x2="6" y2="15"></line>
-          <circle cx="18" cy="6" r="3"></circle>
-          <circle cx="6" cy="18" r="3"></circle>
-          <path d="M18 9a9 9 0 0 1-9 9"></path>
-        </svg>
-      </button>
-
       <button id="chat-explorer-btn" type="button" class="chat-icon-btn" hidden
               aria-label="File explorer" title="Browse worktree files"
               aria-expanded="false" aria-controls="chat-explorer">
@@ -808,103 +788,6 @@
       </div>
     </div>
 
-    <div class="drawer" id="chat-env" hidden data-open="false">
-      <button class="drawer__scrim" id="chat-env-scrim" type="button"
-              tabindex="-1" aria-label="Close environment"></button>
-      <aside class="drawer__panel" id="chat-env-panel"
-             role="dialog" aria-modal="true" aria-labelledby="chat-env-title">
-        <header class="drawer__head">
-          <div>
-            <h2 class="drawer__title" id="chat-env-title">Environment</h2>
-            <p class="drawer__subtitle">What the assistant can reach from this conversation.</p>
-          </div>
-          <button class="drawer__close" id="chat-env-close" type="button"
-                  aria-label="Close environment" title="Close (Esc)">×</button>
-        </header>
-        <div class="drawer__body">
-          <section class="drawer__section">
-            <h3 class="drawer__section-title">Connected services</h3>
-            <p class="drawer__help">
-              Credentials the assistant may use on your behalf. Keys are
-              stored encrypted and never displayed back.
-            </p>
-            <div id="chat-integrations" class="chat-integrations" hidden>
-              <ul id="chat-integrations-list" class="chat-integrations-list">          <li v-if="!services" class="chat-integrations-empty">
-            No integrations available yet.
-          </li>
-          <template v-else>
-            <li v-for="agent in agents" :key="'agent-' + agent.name"
-                class="chat-integration-row chat-integration-row--agent"
-                :data-agent-name="agent.name">
-              <span class="chat-integration-icon" aria-hidden="true">🛠</span>
-              <span class="chat-integration-label" :title="agent.description || ''">{{ agent.name }}</span>
-              <span class="chat-integration-status chat-integration-status--agent">Server-side tool</span>
-              <span class="chat-integration-edit chat-integration-edit--agent" aria-hidden="true"></span>
-              <p v-if="agent.description" class="chat-integration-description">{{ agent.description }}</p>
-            </li>
-            <li v-for="svc in services" :key="svc.id" class="chat-integration-row"
-                :data-service-id="svc.id" :data-configured="svc.configured ? '1' : '0'">
-              <span class="chat-integration-icon" aria-hidden="true">{{ svc.icon || "•" }}</span>
-              <span class="chat-integration-label">{{ svc.display_name }}</span>
-              <span class="chat-integration-status">{{ svc.configured ? "Configured" : "Not configured" }}</span>
-              <button type="button" class="chat-integration-edit ghost"
-                      @click="openEditor(svc)">{{ svc.configured ? "Edit" : "Configure" }}</button>
-            </li>
-            <li v-if="!agents.length && !services.length" class="chat-integrations-empty">
-              No integrations available yet.
-            </li>
-          </template>
-        </ul>
-            </div>
-            <p class="drawer__help">
-              Manage every service from Settings → Integrations.
-            </p>
-          </section>
-        </div>
-      </aside>
-    </div>
-
-    <div class="drawer" id="chat-activity" hidden data-open="false">
-      <button class="drawer__scrim" id="chat-activity-scrim" type="button"
-              tabindex="-1" aria-label="Close activity"></button>
-      <aside class="drawer__panel drawer__panel--narrow" id="chat-activity-panel"
-             role="dialog" aria-modal="true" aria-labelledby="chat-activity-title">
-        <header class="drawer__head">
-          <div>
-            <h2 class="drawer__title" id="chat-activity-title">Activity</h2>
-            <p class="drawer__subtitle">Reminders and timers you set through the chat.</p>
-          </div>
-          <button class="drawer__close" id="chat-activity-close" type="button"
-                  aria-label="Close activity" title="Close (Esc)">×</button>
-        </header>
-        <div class="drawer__body">
-          <ul id="chat-activity-list" class="activity-list" role="list">
-            <li v-if="loading" class="activity-empty">Loading…</li>
-            <li v-else-if="error" class="activity-empty">{{ error }}</li>
-            <li v-else-if="!rows.length" class="activity-empty">
-              No live reminders or timers. Ask the assistant to "remind me…"
-              or "set a timer…".
-            </li>
-            <li v-for="row in rows" :key="row.kind + '-' + row.id" class="activity-row"
-                :class="'activity-row--' + row.kind" :data-activity-id="row.id">
-              <span class="activity-row-icon" aria-hidden="true">{{ row.kind === "timer" ? "⏱" : "⏰" }}</span>
-              <div class="activity-row-main">
-                <span class="activity-row-message">{{ row.message }}</span>
-                <span class="activity-row-meta">
-                  {{ formatWhen(row.fire_at) }}
-                  <span v-if="row.status" class="activity-row-status"
-                        :data-status="row.status">{{ row.status }}</span>
-                </span>
-              </div>
-              <button v-if="row.kind === 'timer' || row.status === 'pending'" type="button"
-                      class="ghost activity-row-cancel" :disabled="busy === row.id"
-                      @click="cancel(row)">Cancel</button>
-            </li>
-          </ul>
-        </div>
-      </aside>
-    </div>
-
     <p id="chat-disabled-notice" class="chat-disabled-notice" hidden>
       Chat disabled on this server.
     </p>
@@ -985,33 +868,6 @@
           </li>
         </ul>
       </div>
-      <section v-if="remindersEnabled" id="tasks-reminders" class="tasks-runs">
-        <header class="tasks-header">
-          <div class="tasks-header-text">
-            <h3>Reminders &amp; timers</h3>
-            <p class="tasks-sub">One-shot notifications set through the chat — they fire as a chat bubble (plus a browser notification or read-aloud when enabled in Settings).</p>
-          </div>
-          <div class="tasks-header-actions">
-            <button id="tasks-reminders-refresh" type="button" class="ghost" @click="loadReminders">Refresh</button>
-          </div>
-        </header>
-        <ul id="tasks-reminders-list" class="tasks-list">
-          <li v-if="!activityRows.length" class="tasks-empty">
-            <p>No live reminders or timers — ask the assistant to "remind me…" or "set a timer…".</p>
-          </li>
-          <li v-for="row in activityRows" :key="row.kind + '-' + row.id" class="tasks-item">
-            <div class="tasks-item-main">
-              <code class="tasks-item-name">{{ row.kind === "timer" ? "⏱" : "⏰" }} {{ row.message }}</code>
-              <span class="tasks-item-desc">{{ fmtRunDate(row.fire_at) }} — {{ row.status }}</span>
-            </div>
-            <div class="tasks-item-actions">
-              <button v-if="row.kind === 'timer' || row.status === 'pending'" type="button"
-                      class="ghost danger" :disabled="activityBusy === row.id"
-                      @click="cancelActivity(row)">Cancel</button>
-            </div>
-          </li>
-        </ul>
-      </section>
       <section v-if="activeRun" id="tasks-active-run" class="tasks-active-run" :data-state="activeRun.status">
         <header class="tasks-header">
           <div class="tasks-header-text">
@@ -1242,6 +1098,35 @@
       </div>
   </main>
 
+  <main id="view-reminders" class="view" hidden>
+    <div class="tasks-dashboard">
+      <page-header :title="$t('view.reminders.name')">
+        <template #subtitle>{{ $t('view.reminders.sub') }}</template>
+        <template #actions>
+          <button id="reminders-refresh" type="button" class="ghost" @click="loadReminders">{{ $t('reminders.refresh') }}</button>
+        </template>
+      </page-header>
+      <p class="tasks-status" role="status" aria-live="polite" :data-state="statusState">{{ statusText }}</p>
+      <ul id="reminders-list" class="tasks-list">
+        <li v-if="!rows.length" class="tasks-empty">
+          <p>{{ $t('reminders.empty') }}</p>
+          <p class="tasks-empty-hint">{{ $t('reminders.emptyHint') }}</p>
+        </li>
+        <li v-for="row in rows" :key="row.kind + '-' + row.id" class="tasks-item">
+          <div class="tasks-item-main">
+            <code class="tasks-item-name">{{ row.kind === "timer" ? "⏱" : "⏰" }} {{ row.message }}</code>
+            <span class="tasks-item-desc">{{ fmtWhen(row.fire_at) }} — {{ row.status }}</span>
+          </div>
+          <div class="tasks-item-actions">
+            <button v-if="row.kind === 'timer' || row.status === 'pending'" type="button"
+                    class="ghost danger" :disabled="busy === row.id"
+                    @click="cancel(row)">{{ $t('reminders.cancel') }}</button>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </main>
+
   <main id="view-scheduled" class="view" hidden>
     <div class="tasks-dashboard">
       <page-header :title="$t('view.scheduled.name')">
@@ -1284,26 +1169,26 @@
       <page-header :title="$t('view.blueprints.name')" subtitle="Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.">
         <template #actions>
           <button id="bp-new" type="button" class="primary" data-i18n="view.blueprints.new" @click="openNewDialog">+ New blueprint</button>
+          <details id="bp-import-menu" class="download-menu bp-import-menu" v-if="templates.length">
+            <summary class="download-menu-summary bp-import-summary" title="Import a shipped template"
+                     aria-label="Import a shipped template">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/>
+              </svg>
+              <span data-i18n="view.blueprints.import">Import template</span>
+            </summary>
+            <ul class="download-menu-list" role="menu">
+              <li v-for="t in templates" :key="t.name">
+                <button type="button" role="menuitem" :title="t.description"
+                        @click="pickTemplate(t)">{{ t.name }}</button>
+              </li>
+            </ul>
+          </details>
         </template>
       </page-header>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
-      <section id="bp-templates" class="tasks-sandbox" v-if="templates.length">
-        <header class="tasks-sandbox-header">
-          <h3>Shipped templates</h3>
-        </header>
-        <ul class="tasks-list">
-          <li v-for="t in templates" :key="t.name" class="tasks-item">
-            <div class="tasks-item-main">
-              <code class="tasks-item-name">{{ t.name }}</code>
-              <span class="tasks-item-desc">{{ t.description }}</span>
-            </div>
-            <div class="tasks-item-actions">
-              <button type="button" class="primary" @click="installTemplate(t)">Install</button>
-            </div>
-          </li>
-        </ul>
-      </section>
       <ul id="bp-list" class="tasks-list">
         <li v-if="!blueprints.length" class="tasks-empty">
           <p data-i18n="bp.empty">No blueprint yet.</p>
@@ -2629,8 +2514,8 @@
   <script type="module" src="/static/settings-mcp.js"></script>
   <script type="module" src="/static/skills.js"></script>
   <script type="module" src="/static/settings-integrations.js"></script>
-  <script type="module" src="/static/chat-integrations-drawer.js"></script>
   <script type="module" src="/static/tasks-view.js"></script>
+  <script type="module" src="/static/reminders-view.js"></script>
   <script type="module" src="/static/scheduled-view.js"></script>
   <script type="module" src="/static/chat-mode.js"></script>
   <script type="module" src="/static/sandboxes-view.js"></script>
@@ -2639,7 +2524,6 @@
   <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/settings-notifications.js"></script>
   <script type="module" src="/static/chat/activity.js"></script>
-  <script type="module" src="/static/chat/activity-panel.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>
   <script type="module" src="/static/settings-audit.js"></script>
   <script type="module" src="/static/chat-chrome-view.js"></script>

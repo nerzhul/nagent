@@ -4487,131 +4487,12 @@ select, input[type="checkbox"] {
   margin-top: 0.6rem;
 }
 
-.chat-integrations {
-  margin-top: 0.6rem;
-}
-.chat-integrations > summary {
-  cursor: pointer;
-  font-weight: 500;
-}
-.chat-integrations-list {
-  list-style: none;
-  padding: 0;
-  margin: 0.4rem 0 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-.chat-integration-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.chat-integration-row--agent {
-
-  flex-wrap: wrap;
-  opacity: 0.85;
-}
-.chat-integration-row--agent .chat-integration-edit--agent {
-
-  width: 5rem;
-}
-.chat-integration-description {
-  flex-basis: 100%;
-  margin: 0.2rem 0 0 1.9rem;  
-  font-size: 0.85em;
-  opacity: 0.7;
-}
-.chat-integration-icon {
-  width: 1.4rem;
-  text-align: center;
-}
-.chat-integration-label {
-  flex: 1;
-}
-.chat-integration-status {
-  font-size: 0.85em;
-  opacity: 0.75;
-}
-.chat-integration-status--agent {
-
-  font-style: italic;
-}
-.chat-integration-edit {
-  margin: 0;
-}
 .chat-integrations-empty {
   opacity: 0.75;
   font-style: italic;
   padding: 0.2rem 0;
 }
 
-.activity-list {
-  list-style: none;
-  padding: 0;
-  margin: 0.4rem 0 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.activity-empty {
-  opacity: 0.75;
-  font-style: italic;
-  padding: 0.2rem 0;
-}
-
-.activity-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem 0.6rem;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.activity-row-icon {
-  flex: 0 0 auto;
-  font-size: 1rem;
-  line-height: 1;
-}
-
-.activity-row-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.activity-row-message {
-  overflow-wrap: anywhere;
-}
-
-.activity-row-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.75rem;
-  color: var(--fg-mute);
-}
-
-.activity-row-status {
-  padding: 0 0.4rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  text-transform: lowercase;
-}
-
-.activity-row-status[data-status="fired"] {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-}
-
-.activity-row-cancel {
-  flex: 0 0 auto;
-}
 .scrim {
   position: fixed;
   inset: 0;
@@ -5684,6 +5565,29 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   font-size: 0.9rem;
   text-align: left;
   cursor: pointer;
+}
+
+/* "Import template" dropdown next to "+ New blueprint": labeled
+   summary (icon + text) on the shared .download-menu shell. */
+.bp-import-menu > .download-menu-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--fg-mute);
+}
+
+.bp-import-menu > .download-menu-summary:hover {
+  color: var(--fg);
+  background: var(--bg-elev-2);
+}
+
+.bp-import-menu > .download-menu-list {
+  min-width: 14rem;
+}
+
+.bp-import-menu > .download-menu-list button {
+  font-size: 0.85rem;
 }
 .download-menu > .download-menu-list button:hover,
 .download-menu > .download-menu-list button:focus-visible {
@@ -11079,6 +10983,11 @@ select {
 .explorer-header { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }
 .explorer-header-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.8rem; }
 .explorer-file-close-btn { flex: none; padding: 0.1rem 0.4rem; font-size: 0.85rem; line-height: 1; }
+
+/* Discreet dev-mode action in the tree header (worktree diff): quiet
+   ghost metrics so it reads as part of the header, not a toolbar. */
+.explorer-diff-btn { flex: none; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.72rem; font-weight: 500; color: var(--fg-mute); }
+.explorer-diff-btn:hover:not(:disabled) { color: var(--fg); background: var(--bg-elev-2); }
 .explorer-stats { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.75rem; font-size: 0.72rem; color: var(--fg-mute); border-bottom: 1px solid var(--border); }
 .explorer-stats-clean { color: var(--fg-mute); font-style: italic; }
 .explorer-stats-count { flex: 1; }
@@ -11102,6 +11011,17 @@ select {
 .explorer-fileview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .explorer-fileview[hidden] { display: none; }
 .explorer-file-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+
+/* File pane shell: scrollport + fixed right-edge overview ruler (the
+   VS Code overview-ruler / minimap decoration: colored blocks showing
+   where the working diff sits in the file, proportional to line
+   numbers, green = insertions, red = deleted positions). */
+.explorer-filewrap { position: relative; flex: 1; min-height: 0; display: flex; }
+.explorer-filewrap .explorer-file-body { min-width: 0; }
+.explorer-file-ruler { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; pointer-events: none; }
+.explorer-file-ruler span { position: absolute; left: 1px; right: 1px; border-radius: 1px; }
+.explorer-file-ruler .ruler-added { background: color-mix(in srgb, var(--ok) 70%, transparent); }
+.explorer-file-ruler .ruler-deleted { background: color-mix(in srgb, var(--error) 70%, transparent); }
 .explorer-file-content { margin: 0; padding: 0.5rem 0; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.45; background: var(--code-bg); flex: 1; }
 
 /* github-dark.min.css (the highlight bundle's theme) ships a blue/purple
@@ -11134,7 +11054,11 @@ select {
    added lines (green) and at the position where content was deleted
    (red), so the diff reads at a glance like the editor margin. */
 .explorer-file-line.bar-added { box-shadow: inset 3px 0 0 0 var(--ok); }
-.explorer-file-line.bar-deleted { box-shadow: inset 3px 0 0 0 var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
+
+/* Deletion boundary tick: a thin red dash between lines marking where
+   removed content used to sit (never stacked on a line's own
+   decoration, so an added line keeps its green bar and "+"). */
+.explorer-delim-marker { height: 3px; width: 3px; margin: 1px 0; background: var(--error); border-radius: 1px; flex: none; }
 .explorer-line-gutter { flex: none; width: 1.2rem; text-align: center; user-select: none; color: var(--fg-mute); font-weight: 700; }
 .explorer-file-line.diff-add .explorer-line-gutter { color: var(--ok); }
 .explorer-file-line.diff-del .explorer-line-gutter { color: var(--error); }

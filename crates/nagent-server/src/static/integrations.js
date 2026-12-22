@@ -1,43 +1,11 @@
-const SECTION_ID = "chat-integrations";
-const LIST_ID = "chat-integrations-list";
-
 import { useApi } from "/static/vue-support.js";
 import { mountProbeResults, pushProbeResults, integrationEditor } from "/static/integrations-editor-view.js";
 import { githubRepoPicker } from "/static/gh-repo-picker.js";
 import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
-import { drawers } from "/static/chat-settings-sheet.js";
 
 const SETTINGS_LIST_ID = "settings-integrations-list";
-const SETTINGS_SECTION_ID = "settings-integrations";
 
 const api = useApi();
-
-function isAuthed() {
-  return !!window.nagentAuth?.getUser?.();
-}
-
-function setSectionVisible(visible) {
-  const el = document.getElementById(SECTION_ID);
-  if (el) el.hidden = !visible;
-  const trigger = document.getElementById("chat-env-btn");
-  if (!trigger) return;
-  if (visible) {
-    trigger.removeAttribute("hidden");
-  } else {
-    trigger.setAttribute("hidden", "");
-    drawers.close("env", { restoreFocus: false });
-  }
-}
-
-async function fetchIntegrations() {
-  try {
-    const body = await api.get("/api/integrations");
-    return body.data || [];
-  } catch (e) {
-    if (e.status === 401) return null;
-    throw e;
-  }
-}
 
 async function fetchIntegration(id) {
   try {
@@ -46,28 +14,6 @@ async function fetchIntegration(id) {
     if (e.status === 404) return null;
     throw e;
   }
-}
-
-async function renderList() {
-  if (!document.getElementById(LIST_ID)) return;
-  if (!isAuthed()) {
-    setSectionVisible(false);
-    document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: null } }));
-    return;
-  }
-  let data = null;
-  try {
-    data = await fetchIntegrations();
-  } catch (e) {
-    console.warn("integrations list failed:", e);
-    return;
-  }
-  if (data === null) {
-    setSectionVisible(false);
-    return;
-  }
-  setSectionVisible(true);
-  document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: data } }));
 }
 
 const CALDAV_SERVICE_ID = "caldav";
@@ -165,8 +111,7 @@ function showShortcutOauthResultBanner() {
   params.delete("shortcut_error");
   const qs = params.toString();
   history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : ""));
-  const anchor =
-    document.getElementById(SETTINGS_LIST_ID) || document.getElementById(LIST_ID);
+  const anchor = document.getElementById(SETTINGS_LIST_ID);
   if (!anchor || !anchor.parentElement) return;
   const banner = document.createElement("li");
   banner.className = "settings-integrations-banner";
@@ -1948,7 +1893,6 @@ async function openEditor(svc, opts = {}) {
     try {
       await putCredentials(currentSvcId, fields);
       closeCurrentEditor?.();
-      await renderList();
       document.dispatchEvent(
         new CustomEvent("integrationsupdated", { detail: { service: currentSvcId } }),
       );
@@ -1965,7 +1909,6 @@ async function openEditor(svc, opts = {}) {
     try {
       await deleteCredentials(currentSvcId);
       closeCurrentEditor?.();
-      await renderList();
       document.dispatchEvent(
         new CustomEvent("integrationsupdated", { detail: { service: currentSvcId } }),
       );
@@ -1984,33 +1927,8 @@ async function deleteCredentials(serviceId) {
   await api.del(`/api/integrations/${encodeURIComponent(serviceId)}/credentials`);
 }
 
-function bindOpenRefresh() {
-  document.addEventListener("draweropen", (e) => {
-    if (e?.detail?.name !== "env") return;
-    renderList();
-  });
-}
-
-function refreshOnAuthChange() {
-  let attempts = 0;
-  const tick = () => {
-    attempts += 1;
-    const visible = !document.getElementById(SECTION_ID)?.hidden;
-    if (isAuthed() && !visible) {
-      renderList();
-    } else if (!isAuthed() && visible) {
-      setSectionVisible(false);
-    }
-    if (attempts < 30) setTimeout(tick, 1000);
-  };
-  tick();
-}
-
-bindOpenRefresh();
-refreshOnAuthChange();
 showShortcutOauthResultBanner();
 
 export const integrations = {
   openEditor: openIntegrationEditor,
-  renderList,
 };

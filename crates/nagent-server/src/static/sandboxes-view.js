@@ -1530,14 +1530,12 @@ async function pickSandbox(id) {
   } catch (err) {
     setStatus(`Could not attach the sandbox to this session: ${err.message}`, true);
   }
-  void refreshWorktreeIcon(cachedSessionId);
+  void syncWorktreeState(cachedSessionId);
 }
 
 function renderPill() {
   const wrap = $("chat-sandbox-wrap");
   if (wrap) wrap.hidden = !enabled;
-  const wtBtn = $("chat-worktree-btn");
-  if (wtBtn && !enabled) wtBtn.hidden = true;
   const btn = $("chat-sandbox-btn");
   if (btn) {
     const active = sandboxes.find((s) => s.id === selectedId);
@@ -1553,8 +1551,8 @@ function renderPill() {
 
 async function loadSessionSandbox() {
   const sid = await getServerSessionId();
-  if (!sid) { selectedId = ""; renderPill(); refreshWorktreeIcon(null); return; }
-  if (cachedSessionId === sid) { void refreshWorktreeIcon(sid); return; }
+  if (!sid) { selectedId = ""; renderPill(); syncWorktreeState(null); return; }
+  if (cachedSessionId === sid) { void syncWorktreeState(sid); return; }
   cachedSessionId = sid;
   try {
     const info = await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "GET");
@@ -1565,14 +1563,14 @@ async function loadSessionSandbox() {
     selectedId = "";
   }
   renderPill();
-  void refreshWorktreeIcon(sid);
+  void syncWorktreeState(sid);
 }
 
-async function refreshWorktreeIcon(sid) {
-  const btn = $("chat-worktree-btn");
-  if (!btn) return;
-  btn.hidden = true;
-  btn.title = "";
+/// Hand the worktree state of the current session to the chat side
+/// panel (chat-explorer-panel.js): it follows the session — panel open
+/// on the worktree when one exists, closed when none does — and its
+/// header Diff button visibility.
+async function syncWorktreeState(sid) {
   if (!enabled || !sid) {
     notifyExplorerWorktree(false, sid);
     return;
@@ -1586,19 +1584,7 @@ async function refreshWorktreeIcon(sid) {
   try {
     const body = await apiFetch(chatWorktreesPath(sandboxId), "GET");
     const list = (body && body.data) || [];
-    const w = list.find((entry) => entry.session_id === sid);
-    hasWorktree = Boolean(w);
-    if (w) {
-      const parts = [
-        w.branch || "worktree",
-        w.dest && `repo ${w.dest}`,
-        w.head,
-        w.dirty ? "dirty" : "",
-        w.path,
-      ].filter(Boolean);
-      btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
-      btn.hidden = false;
-    }
+    hasWorktree = Boolean(list.find((entry) => entry.session_id === sid));
   } catch (_e) {
   }
   notifyExplorerWorktree(hasWorktree, sid);
@@ -1635,6 +1621,10 @@ async function openChatWorktreeDiff() {
     return false;
   }
 }
+
+/// The chat side panel's header Diff button opens the worktree diff
+/// drawer through this hook (the button lives in the panel header now).
+window.nagentSandboxesView = { openChatWorktreeDiff };
 
 let persistChain = Promise.resolve();
 let pendingPersistCount = 0;
@@ -1686,14 +1676,6 @@ function wirePill() {
     menu.hidden = !open;
     btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
-  const wtBtn = $("chat-worktree-btn");
-  if (wtBtn && !isWired(wtBtn)) {
-    markWired(wtBtn);
-    wtBtn.addEventListener("click", async () => {
-      const ok = await openChatWorktreeDiff();
-      if (!ok) router.go("sandboxes", "");
-    });
-  }
   document.addEventListener("click", (ev) => {
     const wrap = $("chat-sandbox-wrap");
     if (wrap && !wrap.contains(ev.target)) closeSandboxMenu();
@@ -1738,7 +1720,7 @@ function wire() {
   });
 
   document.addEventListener("nagent:worktree-updated", () => {
-    if (enabled && cachedSessionId) void refreshWorktreeIcon(cachedSessionId);
+    if (enabled && cachedSessionId) void syncWorktreeState(cachedSessionId);
   });
 }
 

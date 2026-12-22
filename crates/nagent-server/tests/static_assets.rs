@@ -3003,11 +3003,17 @@ async fn chat_header_keeps_status_and_icon_buttons_and_drops_clear() {
         "chat-export-menu",
         "chat-settings-btn",
         "chat-docs-btn",
-        "chat-env-btn",
     ] {
         assert!(
             header.contains(&format!("id=\"{id}\"")),
             "the Discussion header lost `{id}`"
+        );
+    }
+    for id in ["chat-env-btn", "chat-activity-btn"] {
+        assert!(
+            !header.contains(&format!("id=\"{id}\"")),
+            "the Discussion header regained `{id}` — environment moved to \
+             Settings → Integrations and activity to the Reminders sidebar view"
         );
     }
     // Both buttons must share one chrome so the row reads as equal
@@ -3016,8 +3022,8 @@ async fn chat_header_keeps_status_and_icon_buttons_and_drops_clear() {
     // quiet cluster rather than a text button next to a row of icons.
     assert!(
         header.contains("chat-icon-menu") && header.matches("chat-icon-btn").count() >= 4,
-        "the header's export menu, documents, environment and settings \
-         triggers no longer share the `.chat-icon-btn` chrome"
+        "the header's export menu, documents and settings triggers no longer \
+         share the `.chat-icon-btn` chrome"
     );
 
     let css = reqwest::get(format!("{base}/static/style.css"))
@@ -3075,13 +3081,14 @@ async fn export_and_settings_icon_buttons_share_one_box_model() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn documents_and_integrations_live_in_header_drawers() {
-    // The documents panel and the integrations list used to occupy the
-    // Discussion view permanently: the documents in a left rail that
-    // cost 260px on every screen, the integrations in a `<details>` under
-    // the composer. Both are now right-hand drawers opened from two
-    // small header buttons that sit before the export menu, so the
-    // conversation owns the full width.
+async fn documents_live_in_header_drawer() {
+    // The documents panel used to occupy the Discussion view permanently:
+    // a left rail that cost 260px on every screen. It is now a right-hand
+    // drawer opened from a small header button before the export menu, so
+    // the conversation owns the full width. The environment and activity
+    // drawers left the chat header (integrations live in Settings →
+    // Integrations, reminders and timers in the Reminders sidebar view),
+    // so their ids must stay out of the markup.
     let base = serve_once().await;
     let html = reqwest::get(format!("{base}/"))
         .await
@@ -3090,51 +3097,47 @@ async fn documents_and_integrations_live_in_header_drawers() {
         .await
         .unwrap();
 
-    for id in [
-        "chat-docs",
-        "chat-docs-panel",
-        "chat-docs-btn",
-        "chat-env",
-        "chat-env-panel",
-        "chat-env-btn",
-    ] {
+    for id in ["chat-docs", "chat-docs-panel", "chat-docs-btn"] {
         assert!(
             html.contains(&format!("id=\"{id}\"")),
             "index.html is missing `{id}` — chat-settings-sheet.js binds it by id"
         );
     }
+    for id in [
+        "chat-env",
+        "chat-env-panel",
+        "chat-env-btn",
+        "chat-activity",
+        "chat-activity-panel",
+        "chat-activity-btn",
+        "chat-integrations",
+    ] {
+        assert!(
+            !html.contains(&format!("id=\"{id}\"")),
+            "index.html regained `{id}` — the environment/activity chat \
+             drawers were removed (Settings → Integrations, Reminders view)"
+        );
+    }
 
-    // No rail any more: the drawers are absolutely positioned over the
+    // No rail any more: the drawer is absolutely positioned over the
     // view, so a surviving `.chat-sidebar` would push the conversation.
     assert!(
         !html.contains("chat-sidebar"),
         "the documents rail markup is back in index.html — the panel now \
          lives in the `#chat-docs` drawer"
     );
-    // The integrations section must not be a `<details>` again: a
-    // closed disclosure is invisible and cannot host the drawer chrome.
-    assert!(
-        !html.contains("<details id=\"chat-integrations\""),
-        "`#chat-integrations` is a `<details>` again — integrations.js now \
-         refreshes it from the drawer's `draweropen` event"
-    );
 
-    // Header order: documents, environment, then export and settings.
+    // Header order: documents, then export and settings.
     let header_start = html
         .find("<header class=\"chat-header\">")
         .expect("index.html lost the Discussion header");
     let header = &html[header_start..];
     let docs_at = header.find("id=\"chat-docs-btn\"").unwrap();
-    let env_at = header.find("id=\"chat-env-btn\"").unwrap();
     let export_at = header.find("id=\"chat-export-menu\"").unwrap();
     assert!(
-        docs_at < env_at && env_at < header.find("id=\"chat-settings-btn\"").unwrap(),
-        "the documents and environment buttons must sit between the status \
-         pill and the export/settings pair"
-    );
-    assert!(
-        export_at < header.find("id=\"chat-settings-btn\"").unwrap(),
-        "the export menu must stay before the settings trigger"
+        docs_at < export_at && export_at < header.find("id=\"chat-settings-btn\"").unwrap(),
+        "the documents button must sit between the status pill and the \
+         export/settings pair"
     );
 
     let css = reqwest::get(format!("{base}/static/style.css"))
@@ -3147,6 +3150,56 @@ async fn documents_and_integrations_live_in_header_drawers() {
         css.contains(".drawer__panel--narrow"),
         "style.css lost the narrow drawer variant the documents `#chat-docs` \
          panel declares"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reminders_live_in_their_own_sidebar_view() {
+    // Reminders & timers moved out of the chat header's activity drawer
+    // and out of the Tasks view into their own top-level view, reached
+    // from the left sidebar's Tasks submenu, before Blueprints.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    for id in [
+        "view-reminders",
+        "mode-reminders-btn",
+        "reminders-list",
+        "reminders-refresh",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html is missing `{id}` — the Reminders view binds it"
+        );
+    }
+
+    // The entry sits in the Tasks submenu, before the Blueprints entry.
+    let subnav_at = html.find("id=\"sidebar-tasks-sub\"").unwrap();
+    let reminders_at = html.find("id=\"mode-reminders-btn\"").unwrap();
+    let blueprints_at = html.find("id=\"mode-blueprints-btn\"").unwrap();
+    assert!(
+        subnav_at < reminders_at && reminders_at < blueprints_at,
+        "the Reminders entry must sit inside the Tasks submenu, before Blueprints"
+    );
+
+    // The Tasks view no longer carries the reminders list.
+    let tasks_start = html
+        .find("<main id=\"view-tasks\"")
+        .expect("index.html lost the Tasks view");
+    let tasks_end = html[tasks_start..]
+        .find("</main>")
+        .map(|p| tasks_start + p)
+        .expect("the Tasks view is never closed");
+    let tasks = &html[tasks_start..tasks_end];
+    assert!(
+        !tasks.contains("reminders-list"),
+        "the reminders list is back inside the Tasks view — it moved to \
+         its own sidebar view"
     );
 }
 

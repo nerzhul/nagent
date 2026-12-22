@@ -406,8 +406,6 @@ function applyFeatureGates() {
 
   const sheetBtn = document.getElementById("chat-settings-btn");
   if (sheetBtn) sheetBtn.toggleAttribute("hidden", sttOff && ttsOff);
-  const activityBtn = document.getElementById("chat-activity-btn");
-  if (activityBtn) activityBtn.toggleAttribute("hidden", !feature("reminders"));
   refreshReplayButtonVisibility();
 
   const exportMenu = document.getElementById("chat-export-menu");

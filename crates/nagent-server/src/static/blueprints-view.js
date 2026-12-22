@@ -66,6 +66,21 @@ const BlueprintsView = {
       }
     }
 
+    /// Import-menu item: close the dropdown first (a native <details>
+    /// stays open otherwise), then install the template.
+    async function pickTemplate(t) {
+      const menu = document.getElementById("bp-import-menu");
+      if (menu) menu.open = false;
+      await installTemplate(t);
+    }
+
+    // Close the import dropdown on outside clicks: native <details>
+    // has no such behavior and the menu overlays the list.
+    document.addEventListener("click", (ev) => {
+      const menu = document.getElementById("bp-import-menu");
+      if (menu && menu.open && !menu.contains(ev.target)) menu.open = false;
+    });
+
     function setStatus(message, state) {
       statusText.value = message || "";
       statusState.value = state || "";
@@ -217,7 +232,7 @@ const BlueprintsView = {
     return {
       blueprints, templates, statusText, statusState, newDialogOpen, newError, newForm,
       nodeCount, loadList, openNewDialog, closeNewDialog, createBlueprint,
-      deleteBlueprint, openEditor, openRun, installTemplate,
+      deleteBlueprint, openEditor, openRun, installTemplate, pickTemplate,
     };
   },
 };

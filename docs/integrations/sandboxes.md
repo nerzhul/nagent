@@ -447,7 +447,9 @@ inline (lazy-fetch per level, VS Code-style, no back navigation). The
 chat side panel mirrors the current chat: it shows the session's
 worktree when one is attached and closes when the session has none; it
 re-syncs on chat switch, on worktree tool activity and on the Sandboxes
-tab's worktree notifications. Files open in a dedicated column
+tab's worktree notifications. Its header carries a discreet Diff button
+(opening the worktree diff drawer) visible only while the session has
+a worktree. Files open in a dedicated column
 (`#chat-file`) between the tree and the chat — the chat column is
 pushed right while it animates open — and the discussion view is
 viewport-height, so messages and the side columns scroll internally

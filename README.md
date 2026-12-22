@@ -802,11 +802,11 @@ curl -X PUT http://localhost:8080/api/integrations/email_imap/credentials \
   -d '{"fields": {"host": "imap.example.com", "port": "993", "username": "alice", "password": "…"}}'
 ```
 
-The browser UI surfaces the same flow under **Advanced → Integrations**
-in the Discussion view (hidden until `auth.enabled = true` and the
-user is logged in). The drawer lists every registered service with
-a "Configured" / "Not configured" pill and a Configure / Edit
-button that opens a per-field modal.
+The browser UI surfaces the same flow under **Settings → Integrations**
+(hidden until `auth.enabled = true` and the user is logged in). The
+list shows every registered service with a "Configured" / "Not
+configured" pill and a Configure / Edit button that opens a per-field
+modal.
 
 #### Agent trait
 
