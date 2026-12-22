@@ -1,5 +1,8 @@
 import { getServerSessionId, refreshSessionsFromServer } from "/static/chat/server-sync.js";
-import { subscribeFeatures, feature } from "/static/chat/features.js";
+import { subscribeFeatures, feature, nagentFeatures } from "/static/chat/features.js";
+import { CHAT_MODEL_KEY, loadSelectedModel } from "/static/chat-sessions.js";
+import { lsGetSession } from "/static/chat/prefs.js";
+import { activeSessionId } from "/static/chat/messages.js";
 import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 import { isWired, markWired } from "/static/wired.js";
 import { mode } from "/static/mode.js";
@@ -627,15 +630,34 @@ function buildDiffMeta(f) {
   return meta;
 }
 
-function renderDiffBody(host, d, download, commitUrl = null, publishUrl = null, resumeUrl = null) {
+function renderDiffBody(
+  host,
+  d,
+  download,
+  commitUrl = null,
+  publishUrl = null,
+  resumeUrl = null,
+  refresh = null,
+) {
   host.textContent = "";
   const header = document.createElement("div");
   header.className = "sandbox-diff-header";
+  // Toolbar zone: view toggle + stats on the left, the action buttons
+  // grouped on the right — one row that never wraps; the stats
+  // truncate instead of pushing the buttons around.
+  const toolbar = document.createElement("div");
+  toolbar.className = "sandbox-diff-toolbar";
   const stats = document.createElement("span");
   stats.className = "sandbox-diff-stats";
   const s = d && d.stats;
   if (s) {
-    stats.appendChild(document.createTextNode(`base ${d.base || "HEAD"} — ${s.files} file(s) `));
+    const base = d.base || "HEAD";
+    stats.appendChild(
+      document.createTextNode(
+        `base ${base.slice(0, 8)} — ${s.files} file${s.files === 1 ? "" : "s"} `,
+      ),
+    );
+    stats.title = `base ${base}`;
     stats.append(...buildDiffCounts(s.added, s.deleted));
   }
   let viewMode = "unified";
@@ -644,27 +666,30 @@ function renderDiffBody(host, d, download, commitUrl = null, publishUrl = null, 
   toggleBtn.className = "ghost sandbox-diff-view-toggle";
   toggleBtn.textContent = "Side by side";
   toggleBtn.title = "Toggle unified / side-by-side diff";
-  header.appendChild(toggleBtn);
-  header.appendChild(stats);
-  const hint = document.createElement("span");
-  hint.className = "sandbox-diff-kbd-hint";
-  hint.textContent = "j/k: navigate · a: toggle all";
-  header.appendChild(hint);
+  toolbar.appendChild(toggleBtn);
+  toolbar.appendChild(stats);
+  const actions = document.createElement("div");
+  actions.className = "sandbox-diff-actions";
   const dlBtn = document.createElement("button");
   dlBtn.type = "button";
   dlBtn.className = "ghost";
   dlBtn.textContent = "Download patch";
   dlBtn.addEventListener("click", download);
-  header.appendChild(dlBtn);
+  actions.appendChild(dlBtn);
   if (commitUrl) {
     const commitBtn = document.createElement("button");
     commitBtn.type = "button";
     commitBtn.className = "ghost";
     commitBtn.textContent = "Commit…";
     commitBtn.addEventListener("click", () => {
-      openCommitDialog(commitUrl, (d && Array.isArray(d.files) ? d.files : []));
+      openCommitDialog(
+        commitUrl,
+        (d && Array.isArray(d.files) ? d.files : []),
+        host.closest(".drawer__panel"),
+        refresh,
+      );
     });
-    header.appendChild(commitBtn);
+    actions.appendChild(commitBtn);
   }
   if (publishUrl) {
     const publishBtn = document.createElement("button");
@@ -673,10 +698,16 @@ function renderDiffBody(host, d, download, commitUrl = null, publishUrl = null, 
     publishBtn.textContent = "Publish…";
     publishBtn.title = "Squash the session's work into one commit, rebase onto the upstream default branch, push and open a draft PR";
     publishBtn.addEventListener("click", () => {
-      openPublishDialog(publishUrl, resumeUrl);
+      openPublishDialog(publishUrl, resumeUrl, host.closest(".drawer__panel"), refresh);
     });
-    header.appendChild(publishBtn);
+    actions.appendChild(publishBtn);
   }
+  toolbar.appendChild(actions);
+  header.appendChild(toolbar);
+  const hint = document.createElement("span");
+  hint.className = "sandbox-diff-kbd-hint";
+  hint.textContent = "j/k: navigate · a: toggle all";
+  header.appendChild(hint);
   host.appendChild(header);
 
   const files = (d && Array.isArray(d.files) ? d.files : []);
@@ -741,21 +772,121 @@ function renderDiffBody(host, d, download, commitUrl = null, publishUrl = null, 
   }
 }
 
-function openCommitDialog(commitUrl, files) {
-  const overlay = document.createElement("div");
-  overlay.className = "drawer";
-  overlay.dataset.open = "true";
-  const scrim = document.createElement("button");
-  scrim.type = "button";
-  scrim.className = "drawer__scrim";
-  scrim.setAttribute("aria-label", "Close");
-  const panel = document.createElement("aside");
-  panel.className = "drawer__panel drawer__panel--narrow";
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Commit changes");
-  panel.style.transform = "none";
-  panel.style.visibility = "visible";
+// The usual LLM selector: the same model groups the chat picker uses
+// (`nagentFeatures.llm_model_groups`), defaulting to the model the
+// current chat session selected (per-session localStorage, global
+// fallback).
+function buildModelSelect() {
+  const select = document.createElement("select");
+  select.className = "commit-model-select";
+  select.title = "Model used to draft the commit message";
+  const groups = Array.isArray(nagentFeatures.llm_model_groups)
+    ? nagentFeatures.llm_model_groups
+    : [];
+  const flat = [];
+  for (const g of groups) {
+    if (!Array.isArray(g.models) || g.models.length === 0) continue;
+    const grp = document.createElement("optgroup");
+    grp.label = g.label || g.provider || "";
+    for (const m of g.models) {
+      const fullId = m.full_id || m.id || "";
+      const opt = document.createElement("option");
+      opt.value = fullId;
+      opt.textContent = m.id || "(unnamed)";
+      grp.appendChild(opt);
+      flat.push(fullId);
+    }
+    select.appendChild(grp);
+  }
+  if (!flat.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "(no models)";
+    select.appendChild(opt);
+    return select;
+  }
+  const saved = lsGetSession(CHAT_MODEL_KEY, activeSessionId()) || loadSelectedModel();
+  select.value = flat.includes(saved) ? saved : flat[0];
+  return select;
+}
+
+// The commit / publish form lives INSIDE the diff drawer as a side
+// pane: the panel widens leftward and the pane slides over the diff
+// (see the `.diff-side-open` / `.is-open` CSS transitions). Escape is
+// intercepted on window capture so it closes the pane before the
+// drawer's own document-capture handler closes the drawer.
+function mountSidePane(panel, pane) {
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    window.removeEventListener("keydown", onKey, true);
+    // Fade the pane out in place first, then drop the grid split in
+    // the same frame as the removal so the panel width transition
+    // back is the only thing animating.
+    pane.classList.remove("is-open");
+    window.setTimeout(() => {
+      pane.remove();
+      panel.classList.remove("diff-side-open");
+    }, 240);
+  };
+  const onKey = (e) => {
+    if (e.key !== "Escape" || closing) return;
+    // Self-heal if the drawer was destroyed out from under the pane.
+    if (!pane.isConnected) {
+      window.removeEventListener("keydown", onKey, true);
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+  pane._close = close;
+  panel.appendChild(pane);
+  panel.classList.add("diff-side-open");
+  window.addEventListener("keydown", onKey, true);
+  // Double rAF: let the initial (closed) styles paint before flipping,
+  // or the browser skips the transition.
+  requestAnimationFrame(() => requestAnimationFrame(() => pane.classList.add("is-open")));
+  return close;
+}
+
+// The draft button fills the commit message textarea from a
+// server-side LLM draft of the worktree patch; committing /
+// publishing stays a separate explicit click.
+function buildDraftButton(draftUrl, msgInput, status, modelSelect) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "ghost commit-draft-btn";
+  btn.textContent = "Draft with LLM";
+  btn.title = "Generate a commit message from the worktree diff with the selected LLM";
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    status.dataset.state = "";
+    status.textContent = "Drafting commit message…";
+    try {
+      const resp = await apiFetch(draftUrl, "POST", {
+        model: modelSelect ? modelSelect.value || undefined : undefined,
+      });
+      const message = (resp.message || "").trim();
+      if (!message) throw new Error("the model returned an empty message");
+      msgInput.value = message;
+      msgInput.dispatchEvent(new Event("input", { bubbles: true }));
+      status.dataset.state = "ok";
+      status.textContent = "Draft filled — edit it if needed.";
+    } catch (e) {
+      status.dataset.state = "error";
+      status.textContent = `Draft failed: ${(e && e.message) || e}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return btn;
+}
+
+function openCommitDialog(commitUrl, files, ownerPanel, refresh) {
+  const panel = document.createElement("div");
+  panel.className = "sandbox-diff-side-pane";
 
   const head = document.createElement("header");
   head.className = "drawer__head";
@@ -795,19 +926,42 @@ function openCommitDialog(commitUrl, files) {
   }
   body.appendChild(fileList);
 
-  const msgLabel = document.createElement("label");
-  msgLabel.className = "commit-message-label";
-  msgLabel.textContent = "Commit message";
+  const status = document.createElement("p");
+  status.className = "prs-status";
+
   const msgInput = document.createElement("textarea");
   msgInput.className = "commit-message-input";
   msgInput.rows = 4;
   msgInput.placeholder = "feat: describe the change…";
   msgInput.maxLength = 2000;
-  msgLabel.appendChild(msgInput);
-  body.appendChild(msgLabel);
+  msgInput.setAttribute("aria-label", "Commit message");
+  const modelSelect = buildModelSelect();
+  const modelRow = document.createElement("div");
+  modelRow.className = "commit-model-row";
+  const modelLabel = document.createElement("span");
+  modelLabel.className = "commit-model-label";
+  modelLabel.textContent = "Model";
+  modelRow.appendChild(modelLabel);
+  modelRow.appendChild(modelSelect);
+  body.appendChild(modelRow);
 
-  const status = document.createElement("p");
-  status.className = "prs-status";
+  const msgHead = document.createElement("div");
+  msgHead.className = "commit-message-head";
+  const msgTitle = document.createElement("span");
+  msgTitle.className = "commit-message-title";
+  msgTitle.textContent = "Commit message";
+  msgHead.appendChild(msgTitle);
+  msgHead.appendChild(
+    buildDraftButton(
+      `${commitUrl.replace(/\/commit$/, "/commit-message")}`,
+      msgInput,
+      status,
+      modelSelect,
+    ),
+  );
+  body.appendChild(msgHead);
+  body.appendChild(msgInput);
+
   body.appendChild(status);
 
   const actions = document.createElement("div");
@@ -824,20 +978,13 @@ function openCommitDialog(commitUrl, files) {
   actions.appendChild(commitBtn);
   body.appendChild(actions);
 
+  let unmount = null;
   const close = () => {
-    overlay.remove();
-    document.removeEventListener("keydown", onKeydown, true);
+    if (unmount) unmount();
+    else panel.remove();
   };
-  const onKeydown = (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-  };
-  scrim.addEventListener("click", close);
   closeBtn.addEventListener("click", close);
   cancelBtn.addEventListener("click", close);
-  document.addEventListener("keydown", onKeydown, true);
 
   commitBtn.addEventListener("click", async () => {
     const selected = checkboxes.filter((cb) => cb.checked).map((cb) => cb.value);
@@ -862,7 +1009,10 @@ function openCommitDialog(commitUrl, files) {
       });
       status.dataset.state = "ok";
       status.textContent = `Committed ${resp.sha ? resp.sha.slice(0, 12) : ""}`;
-      setTimeout(close, 1200);
+      setTimeout(() => {
+        close();
+        refresh?.();
+      }, 1200);
     } catch (err) {
       status.dataset.state = "error";
       status.textContent = `Commit failed: ${err.message}`;
@@ -870,27 +1020,14 @@ function openCommitDialog(commitUrl, files) {
     }
   });
 
-  overlay.appendChild(scrim);
-  overlay.appendChild(panel);
-  document.body.appendChild(overlay);
+  if (!ownerPanel) return;
+  unmount = mountSidePane(ownerPanel, panel);
   msgInput.focus();
 }
 
-function openPublishDialog(publishUrl, resumeUrl) {
-  const overlay = document.createElement("div");
-  overlay.className = "drawer";
-  overlay.dataset.open = "true";
-  const scrim = document.createElement("button");
-  scrim.type = "button";
-  scrim.className = "drawer__scrim";
-  scrim.setAttribute("aria-label", "Close");
-  const panel = document.createElement("aside");
-  panel.className = "drawer__panel drawer__panel--narrow";
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Publish worktree");
-  panel.style.transform = "none";
-  panel.style.visibility = "visible";
+function openPublishDialog(publishUrl, resumeUrl, ownerPanel, refresh) {
+  const panel = document.createElement("div");
+  panel.className = "sandbox-diff-side-pane";
 
   const head = document.createElement("header");
   head.className = "drawer__head";
@@ -915,16 +1052,41 @@ function openPublishDialog(publishUrl, resumeUrl) {
   info.textContent = "Squashes the session's commits into one, rebases onto the upstream default branch, pushes the branch and opens a draft PR. A rebase conflict parks the pipeline for the chat session to fix.";
   body.appendChild(info);
 
-  const msgLabel = document.createElement("label");
-  msgLabel.className = "commit-message-label";
-  msgLabel.textContent = "Commit message";
+  const status = document.createElement("p");
+  status.className = "prs-status";
+
   const msgInput = document.createElement("textarea");
   msgInput.className = "commit-message-input";
   msgInput.rows = 3;
   msgInput.placeholder = "feat: describe the change…";
   msgInput.maxLength = 2000;
-  msgLabel.appendChild(msgInput);
-  body.appendChild(msgLabel);
+  msgInput.setAttribute("aria-label", "Commit message");
+  const modelSelect = buildModelSelect();
+  const modelRow = document.createElement("div");
+  modelRow.className = "commit-model-row";
+  const modelLabel = document.createElement("span");
+  modelLabel.className = "commit-model-label";
+  modelLabel.textContent = "Model";
+  modelRow.appendChild(modelLabel);
+  modelRow.appendChild(modelSelect);
+  body.appendChild(modelRow);
+
+  const msgHead = document.createElement("div");
+  msgHead.className = "commit-message-head";
+  const msgTitle = document.createElement("span");
+  msgTitle.className = "commit-message-title";
+  msgTitle.textContent = "Commit message";
+  msgHead.appendChild(msgTitle);
+  msgHead.appendChild(
+    buildDraftButton(
+      `${publishUrl.replace(/\/publish$/, "/commit-message")}`,
+      msgInput,
+      status,
+      modelSelect,
+    ),
+  );
+  body.appendChild(msgHead);
+  body.appendChild(msgInput);
 
   const branchLabel = document.createElement("label");
   branchLabel.className = "commit-message-label";
@@ -956,9 +1118,12 @@ function openPublishDialog(publishUrl, resumeUrl) {
   bodyLabel.appendChild(bodyInput);
   body.appendChild(bodyLabel);
 
-  const status = document.createElement("p");
-  status.className = "prs-status";
   body.appendChild(status);
+
+  const resultBox = document.createElement("div");
+  resultBox.className = "publish-result";
+  resultBox.hidden = true;
+  body.appendChild(resultBox);
 
   const conflictBox = document.createElement("div");
   conflictBox.style.display = "none";
@@ -978,20 +1143,20 @@ function openPublishDialog(publishUrl, resumeUrl) {
   actions.appendChild(publishBtn);
   body.appendChild(actions);
 
+  let unmount = null;
+  // Set after a successful publish: the diff below refreshes only
+  // when the pane closes, so the reload never races the pipeline's
+  // git work (a `git diff` issued mid-rebase just times out).
+  let afterClose = null;
   const close = () => {
-    overlay.remove();
-    document.removeEventListener("keydown", onKeydown, true);
+    const extra = afterClose;
+    afterClose = null;
+    if (unmount) unmount();
+    else panel.remove();
+    extra?.();
   };
-  const onKeydown = (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-  };
-  scrim.addEventListener("click", close);
   closeBtn.addEventListener("click", close);
   cancelBtn.addEventListener("click", close);
-  document.addEventListener("keydown", onKeydown, true);
 
   const prTitle = () => titleInput.value.trim() || msgInput.value.trim().split("\n")[0].slice(0, 256);
   const prPayload = () => ({
@@ -1002,14 +1167,23 @@ function openPublishDialog(publishUrl, resumeUrl) {
 
   const showPublished = (resp) => {
     conflictBox.style.display = "none";
-    status.dataset.state = "ok";
+    status.dataset.state = "";
     status.textContent = "";
+    resultBox.textContent = "";
+    resultBox.hidden = false;
+    const row = document.createElement("div");
+    row.className = "publish-result-row";
+    const text = document.createElement("span");
+    text.className = "publish-result-text";
+    text.textContent = `Published — draft PR #${resp.pr_number ?? ""} opened`;
     const link = document.createElement("a");
+    link.className = "publish-result-link";
     link.href = resp.pr_url || "#";
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = `Open draft PR #${resp.pr_number ?? ""}`;
-    status.appendChild(link);
+    link.textContent = "Open draft PR ↗";
+    row.append(text, link);
+    resultBox.appendChild(row);
     publishBtn.disabled = true;
   };
 
@@ -1057,6 +1231,7 @@ function openPublishDialog(publishUrl, resumeUrl) {
         const resp2 = await apiFetch(resumeUrl, "POST", prPayload());
         if (resp2 && resp2.status === "published") {
           showPublished(resp2);
+          afterClose = refresh;
         } else if (resp2 && resp2.status === "conflict") {
           showConflict(resp2);
         } else {
@@ -1089,6 +1264,7 @@ function openPublishDialog(publishUrl, resumeUrl) {
       });
       if (resp && resp.status === "published") {
         showPublished(resp);
+        afterClose = refresh;
       } else if (resp && resp.status === "conflict") {
         showConflict(resp);
         publishBtn.disabled = false;
@@ -1104,9 +1280,8 @@ function openPublishDialog(publishUrl, resumeUrl) {
     }
   });
 
-  overlay.appendChild(scrim);
-  overlay.appendChild(panel);
-  document.body.appendChild(overlay);
+  if (!ownerPanel) return;
+  unmount = mountSidePane(ownerPanel, panel);
   msgInput.focus();
 }
 
@@ -1137,6 +1312,11 @@ function closeActiveDrawer() {
   const state = activeDrawer;
   activeDrawer = null;
   document.removeEventListener("keydown", state.onKeydown, true);
+  // A mounted commit / publish side pane owns a window-capture
+  // Escape listener; unmount it so the listener never outlives the
+  // drawer it was mounted in.
+  const pane = state.overlay.querySelector(".sandbox-diff-side-pane");
+  if (pane && typeof pane._close === "function") pane._close();
   if (state.onScroll && state.overlay) {
     const body = state.overlay.querySelector(".drawer__body");
     if (body) body.removeEventListener("scroll", state.onScroll);
@@ -1259,7 +1439,7 @@ function makeDrawer(title, subtitle, opts = {}) {
   document.body.appendChild(overlay);
   openDrawerRoot(overlay);
   activeDrawer = state;
-  return { body };
+  return { body, panel, overlay };
 }
 
 function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitUrl = null, publishUrl = null, resumeUrl = null }) {
@@ -1272,18 +1452,29 @@ function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName, commitU
   loading.textContent = "Loading diff…";
   body.appendChild(loading);
 
-  apiFetch(url, "GET")
-    .then((d) => {
-      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName), commitUrl, publishUrl, resumeUrl);
-    })
-    .catch((err) => {
-      body.textContent = "";
-      const p = document.createElement("p");
-      p.className = "prs-status";
-      p.dataset.state = "error";
-      p.textContent = `Could not load diff: ${err.message}`;
-      body.appendChild(p);
-    });
+  const load = () => {
+    apiFetch(url, "GET")
+      .then((d) => {
+        renderDiffBody(
+          body,
+          d,
+          () => downloadPatch(sb, patchUrl, patchName),
+          commitUrl,
+          publishUrl,
+          resumeUrl,
+          load,
+        );
+      })
+      .catch((err) => {
+        body.textContent = "";
+        const p = document.createElement("p");
+        p.className = "prs-status";
+        p.dataset.state = "error";
+        p.textContent = `Could not load diff: ${err.message}`;
+        body.appendChild(p);
+      });
+  };
+  load();
 }
 
 function openExplorerDrawer(sb, repo) {

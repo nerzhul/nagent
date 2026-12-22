@@ -10511,15 +10511,36 @@ select {
 
 .sandbox-diff-header {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
+  flex-direction: column;
+  gap: 0.35rem;
   font-size: 0.85rem;
 }
 
+.sandbox-diff-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.sandbox-diff-toolbar button {
+  white-space: nowrap;
+}
+
 .sandbox-diff-stats {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg-mute);
   font-size: 0.8rem;
+}
+
+.sandbox-diff-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-left: auto;
 }
 
 .sandbox-diff-file {
@@ -10637,6 +10658,24 @@ select {
   font-size: 0.82rem;
   color: var(--fg-mute);
   margin-bottom: 0.75rem;
+}
+
+.commit-message-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.commit-message-title {
+  font-size: 0.82rem;
+  color: var(--fg-mute);
+}
+
+.commit-draft-btn {
+  white-space: nowrap;
+  margin-top: 0.05rem;
 }
 
 .commit-message-input {
@@ -11147,7 +11186,8 @@ select {
 .bp-run-ci-log summary { cursor: pointer; color: var(--accent); font-size: 0.75rem; }
 .bp-run-ci-log-body { margin: 0.3rem 0 0; padding: 0.5rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px; font-family: var(--font-mono); font-size: 0.7rem; line-height: 1.4; max-height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
 
-.sandbox-diff-kbd-hint { font-size: 0.7rem; color: var(--fg-mute); white-space: nowrap; }
+.sandbox-diff-kbd-hint { align-self: flex-end; font-size: 0.7rem; color: var(--fg-mute); white-space: nowrap; }
+@media (max-width: 760px) { .sandbox-diff-kbd-hint { display: none; } }
 
 .notifications-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 320px; background: var(--bg-elev); border-left: 1px solid var(--border); z-index: 1000; display: flex; flex-direction: column; }
 .notifications-panel[hidden] { display: none; }
@@ -11162,3 +11202,109 @@ select {
 .notifications-item-body { color: var(--fg-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notifications-item-time { font-size: 0.7rem; color: var(--fg-mute); }
 .notifications-empty { color: var(--fg-mute); text-align: center; padding: 1rem; font-size: 0.85rem; }
+
+.drawer__panel--wide {
+  transition: width 320ms ease;
+}
+
+.drawer__panel.diff-side-open {
+  width: min(1280px, 96vw);
+  display: grid;
+  grid-template-columns: min(460px, 44%) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.drawer__panel.diff-side-open > .drawer__head {
+  grid-column: 1 / -1;
+}
+
+.drawer__panel.diff-side-open > .drawer__body {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.drawer__panel.diff-side-open > .sandbox-diff-side-pane {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.sandbox-diff-side-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-elev);
+  border-right: 1px solid var(--border);
+  transform: translateX(-12px);
+  opacity: 0;
+  transition: transform 320ms ease, opacity 240ms ease;
+  pointer-events: none;
+}
+
+.sandbox-diff-side-pane.is-open {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.commit-model-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.commit-model-label {
+  font-size: 0.82rem;
+  color: var(--fg-mute);
+  white-space: nowrap;
+}
+
+.commit-model-select {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.82rem;
+}
+
+.publish-result[hidden] {
+  display: none;
+}
+
+.publish-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.75rem;
+  border: 1px solid var(--ok);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.publish-result-text {
+  font-size: 0.82rem;
+  color: var(--fg);
+}
+
+.publish-result-link {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+}
+
+.publish-result-link:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}

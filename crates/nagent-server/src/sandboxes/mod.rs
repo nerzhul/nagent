@@ -20,6 +20,7 @@ pub mod chat_worktree;
 pub mod checkpoints;
 pub mod ci;
 pub mod clone;
+pub mod commit_message;
 pub mod diff;
 pub mod project_map;
 pub mod publish;

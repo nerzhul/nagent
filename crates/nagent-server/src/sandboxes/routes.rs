@@ -1386,6 +1386,97 @@ pub struct CommitBody {
     pub message: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CommitMessageBody {
+    /// The model full id (`provider/model`) the caller picked in the
+    /// draft dialog's selector; `None` falls back to the instance
+    /// default model. Routed through the same provider resolution as
+    /// the chat proxy, so a per-user provider works here too.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit-message`
+/// — draft a commit message for the worktree's pending changes with
+/// the caller's usual LLM selector (instance provider or a per-user
+/// provider, resolved like the chat proxy). Read-only git verbs (the
+/// same patch source as the diff drawer); never commits, never
+/// pushes. CSRF-checked; the diff rides into the LLM prompt as DATA
+/// and never enters an error path (AGENTS.md §6). The LLM check comes
+/// first so a server without a wired provider answers before touching
+/// the worktree.
+pub async fn chat_worktree_commit_message_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    body: Option<Json<CommitMessageBody>>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let llm = state
+        .llm
+        .clone()
+        .ok_or_else(|| AuthError::Internal("llm not wired".into()))?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let outcome = super::chat_worktree::diff(
+        &store,
+        sb,
+        user.id,
+        session_id,
+        Some(id),
+        None,
+        Some("patch"),
+    )
+    .await
+    .map_err(|e| chat_worktree_err(&e))?;
+    let patch = match outcome {
+        super::diff::DiffOutcome::Patch { body, .. } => body,
+        super::diff::DiffOutcome::Json(_) => String::new(),
+    };
+    if patch.trim().is_empty() {
+        return Err(AuthError::BadRequest(
+            "worktree has no changes to describe".into(),
+        ));
+    }
+    let resolved = crate::llm::resolve::resolve_upstream(
+        Some(&llm),
+        state.auth.as_ref(),
+        Some(user.id),
+        &headers,
+        body.and_then(|b| b.model.clone())
+            .filter(|m| !m.trim().is_empty()),
+    )
+    .await
+    .map_err(|e| match e {
+        crate::llm::LlmError::Disabled => AuthError::Internal("llm not wired".into()),
+        crate::llm::LlmError::BadRequest(msg) => AuthError::BadRequest(msg),
+        crate::llm::LlmError::ModelNotFound { name, .. } => {
+            AuthError::BadRequest(format!("model `{name}` not found"))
+        }
+        // Status-only on purpose: the upstream body can echo prompt
+        // content or credentials (AGENTS.md §6).
+        _ => AuthError::BadGateway("llm upstream".into()),
+    })?;
+    let message =
+        match super::commit_message::draft(&llm, &resolved.cfg, &resolved.model, &patch).await {
+            Ok(m) => m,
+            Err(super::commit_message::DraftError::Upstream(status)) => {
+                return Err(AuthError::BadGateway(match status {
+                    Some(s) => format!("llm upstream {s}"),
+                    None => "llm transport".to_string(),
+                }));
+            }
+            Err(super::commit_message::DraftError::Empty) => {
+                return Err(AuthError::BadGateway("llm returned no message".into()));
+            }
+        };
+    Ok(Json(json!({ "message": message })).into_response())
+}
+
 /// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/commit` —
 /// stage the named files and create a local commit in the chat
 /// worktree, authored by the caller (name + email from the auth
@@ -1792,6 +1883,10 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/commit",
             post(chat_worktree_commit_handler),
+        )
+        .route(
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/commit-message",
+            post(chat_worktree_commit_message_handler),
         )
         .route(
             "/api/sandboxes/{id}/chat-worktrees/{session_id}/publish",

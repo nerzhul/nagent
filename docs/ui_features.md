@@ -322,7 +322,17 @@ or `AudioCapture` — only the DOM anchor changes.
   previous file, `a` toggles every file expanded / collapsed — a hint
   (`j/k: navigate · a: toggle all`) sits in the drawer header. One
   instance at a time; Escape / scrim / × close it. Replaces the old
-  inline diff host inside the detail row.
+  inline diff host inside the detail row. The **Commit…** /
+  **Publish…** actions open a side pane inside the diff drawer (the
+  panel widens leftward and the pane docks beside the diff in a
+  two-column split, sliding in from the left; Escape closes the pane
+  before the drawer). The pane carries the
+  usual LLM selector (the same model groups as the chat picker,
+  defaulting to the model selected in the current chat session) and a
+  **Draft with LLM** button that fills the commit message textarea
+  from a server-side LLM draft of the worktree patch (`POST …/chat-worktrees/:session_id/commit-message`,
+  model taken from the selector); committing / publishing stays a
+  separate explicit click.
 - **Session context icons in the chat header** (plan 1797985400000
   ergonomics follow-up): the session-scoped context moved out of the
   composer row into `.chat-header` —

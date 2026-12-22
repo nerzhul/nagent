@@ -4164,3 +4164,33 @@ async fn command_palette_has_extended_search() {
         "command-palette.js does not call the S4 message search endpoint."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxes_view_has_llm_commit_draft() {
+    // The commit / publish dialogs carry a "Draft with LLM" button
+    // that fills the message textarea from the server-side draft
+    // route; dropping the wiring would silently lose the feature.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/sandboxes-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("Draft with LLM"),
+        "sandboxes-view.js is missing the LLM draft button — the commit/publish draft feature is not wired."
+    );
+    assert!(
+        js.contains("/commit-message"),
+        "sandboxes-view.js does not call the commit-message draft endpoint."
+    );
+    assert!(
+        js.contains("commit-model-select"),
+        "sandboxes-view.js is missing the model selector — the draft pane cannot pick a model."
+    );
+    assert!(
+        js.contains("llm_model_groups"),
+        "sandboxes-view.js does not populate the model selector from the usual model groups."
+    );
+}
