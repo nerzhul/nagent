@@ -58,13 +58,6 @@ topology).
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
   data. Scope (product API only vs in-repo bench tasks): §7-5.
-- **S3 — blueprint template export/import** (S): `GET
-  /api/blueprints/:name/export` returns a portable JSON (graph +
-  metadata, no credentials); `POST /api/blueprints/import` creates a
-  blueprint from a JSON payload (validated by `nagent-blueprints`
-  before DB write). "Export" button in the blueprint editor; "Import"
-  in the blueprints tab toolbar. Enables manual template sharing
-  between instances and versioning of personal templates as files.
 
 ### 2.3 Harness autonomy additions
 
@@ -77,12 +70,15 @@ topology).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`) on the first run of a sandbox.
-- **U8 — diff side-by-side view** (M). Toggle "Unified / Split" in the
-  diff drawer (run view + sandbox explorer). Split view renders two
-  synchronized scroll panes (old left, new right) with per-line
-  alignment. Reuses the existing unified-diff parser
-  (`sandboxes/diff.rs::parse_unified_diff`); the split rendering is
-  frontend-only (`sandboxes-view.js`, `sandbox-explorer.js`).
+- **N2 — CI log tail in run view** (S). Extensible "CI" section in the
+  run view that fetches `github_get_job_log` for failed jobs and shows
+  the last 200 lines with syntax highlighting. Reuses the existing
+  `github_get_job_log` agent — no new backend endpoint needed; the
+  frontend calls the existing GitHub proxy route.
+- **N6 — diff review keyboard navigation** (S). In the diff drawer:
+  `j`/`k` for next/previous file, `a` to approve, `r` to reject, `c` to
+  comment. Visual shortcut indicator in the drawer header. Frontend-only
+  (`sandboxes-view.js`, `sandbox-explorer.js`).
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -100,25 +96,27 @@ the daily loop.
 
 ### 3.1 Chat UX depth
 
-- **U4 — session timeline view** (M). Toggle in the chat header
-  switches between the full message view and a condensed timeline: one
-  row per event (user message, tool call, approval decision, assistant
-  reply) with timestamp and icon. Click a row → scrolls to the full
-  message. Built on `chat_message_blocks` (migration `0004`).
-- **U6 — smart composer suggestions** (S–M). Contextual suggestion
-  chips above the composer, derived from: attached sandbox (recently
-  modified files), previous session topic, configured integrations
-  ("Check pending PRs", "Summarize inbox"). Dismissible per-session,
-  non-intrusive (subtle ghost chips, not a dropdown).
-- **S4 — cross-session message search** (S–M). BM25 search over
-  `chat_messages` (reuses the `ToolsRouter` BM25 pattern). Search field
-  in the sessions sidebar; results show session title + snippet +
-  timestamp, click navigates to the message. Per-user scoped, capped
-  results (50).
-- **S6 — audit log export** (S). "Export CSV / JSON" button in
-  Settings → Audit. Endpoint `GET /api/audit/export?format=csv|json&
-  from=&to=` streams the caller's audit rows (whitelisted fields:
-  names, statuses, timestamps — never credentials, AGENTS.md §6).
+- **N3 — tool call retry with modified args** (S–M). On each tool result
+  card showing an error, a "Retry" button opens a mini-form prefilled
+  with the original args (editable) and re-dispatches the tool. Avoids
+  re-prompting the LLM. Frontend reads the persisted `chat_tool_events`
+  row for the original args; the retry goes through the existing tool
+  dispatch path.
+- **N7 — unified notification center** (M). Bell icon in the header
+  with unread count badge. Panel listing all unread notifications
+  grouped by type: reminders (WS push), schedule reports, webhook
+  events, CI failures. Mark-as-read / mark-all-read. Persisted in a new
+  `notifications` table; rides the existing `EventHub` WS for live
+  updates.
+- **N13 — quick actions on tool cards** (S). Contextual action buttons
+  on tool result cards by type: `local_exec` error → "Retry" + "Copy
+  error"; `github_*` → "Open in GitHub"; `query_metrics` → "Copy
+  PromQL"; file-modified results → "Open in explorer". Frontend-only,
+  reads the tool name from the persisted tool event.
+- **N9 — extended global search** (M). Extends the existing command
+  palette (Cmd+K) with a "Search everything" mode: messages (reuses the
+  S4 cross-session search endpoint), documents, skills. Results grouped
+  by type. Frontend-only — reuses existing search endpoints.
 - Housekeeping: settings search; a UI surface for the shipped
   `x_timeline` agent (CalDAV / email agents and the integrations
   drawer are already shipped).
@@ -222,14 +220,14 @@ first, consumer breadth last. P0 = start now.
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
 | 1 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Plan ready (`plans/1797412478194-privacy-tiers-provider-cascade.md`); trust differentiator + provider failover |
-| 2 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
-| 3 | **S4 cross-session search + U4 session timeline** | §3.1 | S–M each | Find past conversations fast; navigate long sessions without scrolling |
-| 4 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 5 | **U8 diff side-by-side + S3 blueprint export/import** | §2.3, §2.2 | M + S | Review comfort + template portability for the dev harness |
-| 6 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
-| 7 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
-| 8 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
-| 9 | **S6 audit export + U6 smart composer** | §3.1 | S each | Compliance export + contextual productivity |
+| 2 | **N2 CI log tail + N6 diff keyboard nav** | §2.3 | S each | Daily dev comfort: see CI failures without leaving nagent; review diffs without reaching for the mouse |
+| 3 | **N13 quick actions + N3 tool call retry** | §3.1 | S each | Tool result cards become actionable; failed calls retry without re-prompting |
+| 4 | **HL8 post-merge watcher + HL9 parallel attempts** | §2.3 | M each | Daily factory loop: post-merge CI signal, parallel hypotheses |
+| 5 | **HL10 per-ecosystem runbooks** | §2.3 | S | Quick win: cargo/deno/python/node defaults on first sandbox run |
+| 6 | **N7 notification center + N9 global search** | §3.1 | M each | Unified inbox for all signals; find anything from Cmd+K |
+| 7 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 8 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts + CI gate against UI drift |
+| 9 | **misaki-rs G2P + Kokoro benchmark gate** | §3.3 | M–L | Quality G2P; run MOS+RTF gate before any default flip |
 | 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
 | 11 | **Breadth**: vision-first, X6 documents tab | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
 | 12 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
@@ -309,5 +307,4 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 10. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
 11. A "quiet hours" window where only urgent reminders fire?
-12. Auto-archive policy for old chat sessions (related to S4
-    cross-session search)?
+12. Auto-archive policy for old chat sessions?
